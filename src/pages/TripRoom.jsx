@@ -1,10 +1,32 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Copy, Check, Trash2, RotateCcw } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  ArrowLeft,
+  Copy,
+  Check,
+  Trash2,
+  RotateCcw,
+  Pencil,
+  X,
+  Receipt,
+  FileDown,
+  Lock,
+  CheckCircle2,
+  ArrowRight,
+} from 'lucide-react';
 import { getTrip, addExpense, deleteExpense } from '../utils/storage.js';
 import { formatPaise } from '../utils/format.js';
+import { downloadTripSummaryPdf } from '../utils/exportPdf.js';
 import AddExpenseForm from '../components/AddExpenseForm.jsx';
 import SettleUpView from '../components/SettleUpView.jsx';
+
+const SPRING = { type: 'spring', stiffness: 400, damping: 30 };
+
+function capFirst(str = '') {
+  const s = str.trim();
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
+}
 
 export default function TripRoom() {
   const { tripId } = useParams();
@@ -14,6 +36,21 @@ export default function TripRoom() {
   const [activeTab, setActiveTab] = useState('expenses');
   const [copiedLink, setCopiedLink] = useState(false);
   const [actionError, setActionError] = useState('');
+
+  // Submit / lock state
+  const [isSubmitted, setIsSubmitted] = useState(false);
+  const [pdfNotice, setPdfNotice] = useState('');
+
+  // Inline edit state
+  const [editingId, setEditingId] = useState(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editAmount, setEditAmount] = useState('');
+  const [editPaidBy, setEditPaidBy] = useState('');
+  const [editParticipants, setEditParticipants] = useState([]);
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Two-tap delete confirm state
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
 
   const fetchTrip = useCallback(async () => {
     setLoading(true);
@@ -36,6 +73,66 @@ export default function TripRoom() {
   async function handleAddExpense(expenseData) {
     const updated = await addExpense(trip.id, expenseData);
     setTrip(updated);
+    if (isSubmitted) setIsSubmitted(false);
+  }
+
+  function startEdit(exp) {
+    setConfirmDeleteId(null);
+    setActionError('');
+    setEditingId(exp.id);
+    setEditTitle(exp.title);
+    setEditAmount((exp.amountPaise / 100).toString());
+    setEditPaidBy(exp.paidBy);
+    setEditParticipants(exp.participants);
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setActionError('');
+  }
+
+  function toggleEditParticipant(memberId) {
+    setEditParticipants((prev) =>
+      prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId]
+    );
+  }
+
+  async function handleSaveEdit(exp) {
+    setActionError('');
+    const title = editTitle.trim();
+    const numAmount = Number(editAmount);
+
+    if (!title) {
+      setActionError('Title cannot be empty.');
+      return;
+    }
+    if (!Number.isFinite(numAmount) || numAmount <= 0) {
+      setActionError('Enter a valid amount greater than 0.');
+      return;
+    }
+    if (editParticipants.length === 0) {
+      setActionError('Select at least one person to split with.');
+      return;
+    }
+
+    const amountPaise = Math.round(numAmount * 100);
+    setSavingEdit(true);
+    try {
+      await deleteExpense(trip.id, exp.id);
+      const updated = await addExpense(trip.id, {
+        title,
+        amountPaise,
+        paidBy: editPaidBy,
+        participants: editParticipants,
+      });
+      setTrip(updated);
+      setEditingId(null);
+      if (isSubmitted) setIsSubmitted(false);
+    } catch (err) {
+      setActionError(err.message || 'Could not update expense.');
+    } finally {
+      setSavingEdit(false);
+    }
   }
 
   async function handleDeleteExpense(expenseId) {
@@ -43,8 +140,44 @@ export default function TripRoom() {
     try {
       const updated = await deleteExpense(trip.id, expenseId);
       setTrip(updated);
+      setConfirmDeleteId(null);
+      if (isSubmitted && updated.expenses.length === 0) {
+        setIsSubmitted(false);
+        setActiveTab('expenses');
+      }
     } catch (err) {
       setActionError(err.message || 'Could not delete expense.');
+    }
+  }
+
+  function handleSubmitAndGenerate() {
+    if (!trip || trip.expenses.length === 0) {
+      setActionError('Add at least one expense before submitting.');
+      return;
+    }
+
+    setActionError('');
+    setIsSubmitted(true);
+    setActiveTab('settle');
+    setPdfNotice('Submitted! Click "Download Summary PDF" whenever you want to save or share it.');
+    setTimeout(() => setPdfNotice(''), 4000);
+  }
+
+  function handleRevertToEdit() {
+    setIsSubmitted(false);
+    setActiveTab('expenses');
+    setPdfNotice('');
+    setActionError('');
+  }
+
+  function handleDownloadPdfAgain() {
+    setActionError('');
+    try {
+      downloadTripSummaryPdf(trip);
+      setPdfNotice('Summary PDF downloaded! Ready to share on WhatsApp.');
+      setTimeout(() => setPdfNotice(''), 3500);
+    } catch (err) {
+      setActionError(err.message || 'Could not generate PDF.');
     }
   }
 
@@ -60,31 +193,24 @@ export default function TripRoom() {
 
   if (loading) {
     return (
-      <main style={{ maxWidth: '640px', margin: '3rem auto', padding: '0 1rem' }}>
-        <p style={{ color: '#555' }}>Loading trip...</p>
+      <main style={{ maxWidth: '680px', margin: '3rem auto', padding: '0 1rem' }}>
+        <p style={{ color: 'var(--muted)' }}>Loading trip...</p>
       </main>
     );
   }
 
   if (loadError) {
     return (
-      <main style={{ maxWidth: '640px', margin: '3rem auto', padding: '0 1rem' }}>
+      <main style={{ maxWidth: '680px', margin: '3rem auto', padding: '0 1rem' }}>
         <h2>{loadError}</h2>
-        <p style={{ color: '#555' }}>
+        <p style={{ color: 'var(--muted)' }}>
           Check your internet connection or try again in a moment.
         </p>
         <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
           <button
             type="button"
             onClick={fetchTrip}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.35rem',
-              padding: '0.5rem 0.9rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
           >
             <RotateCcw size={15} />
             Try Again
@@ -100,9 +226,9 @@ export default function TripRoom() {
 
   if (!trip) {
     return (
-      <main style={{ maxWidth: '640px', margin: '3rem auto', padding: '0 1rem' }}>
+      <main style={{ maxWidth: '680px', margin: '3rem auto', padding: '0 1rem' }}>
         <h2>Trip not found</h2>
-        <p style={{ color: '#555' }}>
+        <p style={{ color: 'var(--muted)' }}>
           This trip link doesn&apos;t exist or may have been mistyped.
         </p>
         <Link to="/" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
@@ -115,75 +241,220 @@ export default function TripRoom() {
 
   const memberById = Object.fromEntries(trip.members.map((m) => [m.id, m.name]));
   const totalSpendPaise = trip.expenses.reduce((sum, e) => sum + e.amountPaise, 0);
+  const perPersonPaise =
+    trip.members.length > 0 ? Math.round(totalSpendPaise / trip.members.length) : 0;
 
   return (
-    <main style={{ maxWidth: '640px', margin: '2rem auto', padding: '0 1rem', display: 'grid', gap: '1.25rem' }}>
-      <header style={{ display: 'grid', gap: '0.5rem' }}>
+    <main style={{ maxWidth: '680px', margin: '1.75rem auto', padding: '0 1rem', display: 'grid', gap: '1.25rem' }}>
+      {/* Header */}
+      <header style={{ display: 'grid', gap: '0.6rem' }}>
         <Link
           to="/"
-          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.9rem', color: '#555', textDecoration: 'none' }}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.3rem',
+            fontSize: '0.86rem',
+            color: 'var(--muted)',
+            textDecoration: 'none',
+            width: 'fit-content',
+          }}
         >
           <ArrowLeft size={15} />
           All Trips / Home
         </Link>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '1rem',
+            flexWrap: 'wrap',
+          }}
+        >
           <div>
-            <h1 style={{ margin: 0 }}>{trip.name}</h1>
-            <p style={{ margin: '0.2rem 0 0', color: '#555', fontSize: '0.95rem' }}>
-              {trip.members.length} members · Total: <strong>{formatPaise(totalSpendPaise, trip.currency)}</strong>
+            <h1 style={{ margin: 0, fontSize: 'clamp(1.6rem, 4vw, 2rem)' }}>{trip.name}</h1>
+            <p style={{ margin: '0.2rem 0 0', color: 'var(--muted)', fontSize: '0.92rem' }}>
+              {trip.members.length} members · Total:{' '}
+              <strong style={{ color: 'var(--text)' }}>
+                {formatPaise(totalSpendPaise, trip.currency)}
+              </strong>
+              {trip.expenses.length > 0 && (
+                <span>
+                  {' '}
+                  · ~{formatPaise(perPersonPaise, trip.currency)}/person
+                </span>
+              )}
             </p>
           </div>
 
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.95 }}
+            transition={SPRING}
             onClick={handleCopyLink}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '0.35rem',
-              padding: '0.45rem 0.8rem',
-              fontSize: '0.85rem',
+              gap: '0.4rem',
+              fontSize: '0.84rem',
               fontWeight: 600,
-              cursor: 'pointer',
+              color: copiedLink ? 'var(--accent)' : 'var(--text)',
             }}
           >
             {copiedLink ? <Check size={15} /> : <Copy size={15} />}
             {copiedLink ? 'Link Copied!' : 'Share Link'}
-          </button>
+          </motion.button>
         </div>
       </header>
 
-      <div style={{ display: 'flex', gap: '0.5rem', borderBottom: '1px solid #e5e7eb', paddingBottom: '0.5rem' }}>
-        <button
-          type="button"
-          onClick={() => setActiveTab('expenses')}
+      {/* Animated Pill Tab Bar (Settle Up locked until submitted) */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
+        <div
           style={{
-            padding: '0.45rem 0.9rem',
-            fontWeight: activeTab === 'expenses' ? 700 : 400,
-            cursor: 'pointer',
+            display: 'inline-flex',
+            padding: '4px',
+            borderRadius: '13px',
+            background: 'rgba(26, 25, 24, 0.06)',
+            gap: '4px',
+            width: 'fit-content',
           }}
         >
-          Expenses ({trip.expenses.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('settle')}
-          style={{
-            padding: '0.45rem 0.9rem',
-            fontWeight: activeTab === 'settle' ? 700 : 400,
-            cursor: 'pointer',
-          }}
-        >
-          Settle Up
-        </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('expenses')}
+            style={{
+              position: 'relative',
+              padding: '0.48rem 1rem',
+              fontSize: '0.86rem',
+              fontWeight: activeTab === 'expenses' ? 700 : 600,
+              color: activeTab === 'expenses' ? 'var(--text)' : 'var(--muted)',
+              background: 'transparent',
+              border: 'none',
+              boxShadow: 'none',
+              borderRadius: '10px',
+            }}
+          >
+            {activeTab === 'expenses' && (
+              <motion.span
+                layoutId="trip-tab-pill"
+                transition={SPRING}
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  borderRadius: '10px',
+                  background: '#ffffff',
+                  boxShadow: '0 2px 6px rgba(26, 25, 24, 0.08)',
+                }}
+              />
+            )}
+            <span style={{ position: 'relative', zIndex: 1 }}>
+              Expenses ({trip.expenses.length})
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (!isSubmitted) {
+                setActionError('Submit your expenses below to unlock Settle Up.');
+                return;
+              }
+              setActionError('');
+              setActiveTab('settle');
+            }}
+            style={{
+              position: 'relative',
+              padding: '0.48rem 1rem',
+              fontSize: '0.86rem',
+              fontWeight: activeTab === 'settle' ? 700 : 600,
+              color: activeTab === 'settle' ? 'var(--text)' : 'var(--muted)',
+              background: 'transparent',
+              border: 'none',
+              boxShadow: 'none',
+              borderRadius: '10px',
+              opacity: isSubmitted ? 1 : 0.65,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+            }}
+          >
+            {activeTab === 'settle' && (
+              <motion.span
+                layoutId="trip-tab-pill"
+                transition={SPRING}
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  borderRadius: '10px',
+                  background: '#ffffff',
+                  boxShadow: '0 2px 6px rgba(26, 25, 24, 0.08)',
+                }}
+              />
+            )}
+            <span style={{ position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+              {!isSubmitted && <Lock size={13} />}
+              Settle Up
+            </span>
+          </button>
+        </div>
+
+        {isSubmitted && (
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              fontSize: '0.8rem',
+              fontWeight: 700,
+              color: 'var(--accent)',
+              background: 'var(--accent-soft)',
+              padding: '0.32rem 0.7rem',
+              borderRadius: '999px',
+            }}
+          >
+            <CheckCircle2 size={14} /> Submitted
+          </span>
+        )}
       </div>
 
-      {actionError && (
-        <p role="alert" style={{ color: '#b91c1c', margin: 0, fontSize: '0.9rem' }}>
-          {actionError}
-        </p>
-      )}
+      <AnimatePresence>
+        {actionError && (
+          <motion.p
+            role="alert"
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            style={{ color: 'var(--danger)', margin: 0, fontSize: '0.88rem', fontWeight: 500 }}
+          >
+            {actionError}
+          </motion.p>
+        )}
+
+        {pdfNotice && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+              padding: '0.7rem 0.95rem',
+              borderRadius: '12px',
+              background: 'rgba(15, 118, 110, 0.09)',
+              border: '1px solid rgba(15, 118, 110, 0.2)',
+              color: 'var(--accent)',
+              fontSize: '0.86rem',
+              fontWeight: 600,
+            }}
+          >
+            <CheckCircle2 size={16} />
+            {pdfNotice}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {activeTab === 'expenses' ? (
         <div style={{ display: 'grid', gap: '1.25rem' }}>
@@ -194,56 +465,304 @@ export default function TripRoom() {
           />
 
           <section>
-            <h3 style={{ margin: '0 0 0.5rem' }}>Expense Feed</h3>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: '0.85rem',
+              }}
+            >
+              <h3 style={{ margin: 0, fontSize: '1.08rem' }}>Expense Feed</h3>
+              {trip.expenses.length > 0 && (
+                <span style={{ fontSize: '0.8rem', color: 'var(--muted)', fontWeight: 600 }}>
+                  {trip.expenses.length} {trip.expenses.length === 1 ? 'bill' : 'bills'}
+                </span>
+              )}
+            </div>
+
             {trip.expenses.length === 0 ? (
-              <p style={{ color: '#555', margin: 0 }}>No expenses yet. Add your first bill above!</p>
+              <div
+                style={{
+                  textAlign: 'center',
+                  padding: '2rem 1rem',
+                  color: 'var(--muted)',
+                  display: 'grid',
+                  gap: '0.4rem',
+                  justifyItems: 'center',
+                }}
+              >
+                <Receipt size={26} opacity={0.45} />
+                <p style={{ margin: 0, fontWeight: 600, color: 'var(--text)' }}>No expenses yet</p>
+                <p style={{ margin: 0, fontSize: '0.86rem' }}>
+                  Add your first bill above to start tracking.
+                </p>
+              </div>
             ) : (
-              <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: '0.5rem' }}>
-                {[...trip.expenses].reverse().map((exp) => (
-                  <li
-                    key={exp.id}
+              <>
+                <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: '0.6rem' }}>
+                  <AnimatePresence initial={false}>
+                    {[...trip.expenses].reverse().map((exp) => {
+                      const isEditing = editingId === exp.id;
+                      const isConfirming = confirmDeleteId === exp.id;
+
+                      return (
+                        <motion.li
+                          key={exp.id}
+                          layout
+                          initial={{ opacity: 0, y: 10 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, scale: 0.96 }}
+                          transition={SPRING}
+                          style={{ padding: '0.85rem 1rem' }}
+                        >
+                          {isEditing ? (
+                            <div style={{ display: 'grid', gap: '0.7rem' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '0.6rem' }}>
+                                <input
+                                  type="text"
+                                  value={editTitle}
+                                  onChange={(e) => setEditTitle(e.target.value)}
+                                  placeholder="What for?"
+                                />
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  value={editAmount}
+                                  onChange={(e) => setEditAmount(e.target.value)}
+                                  placeholder="Amount (₹)"
+                                />
+                              </div>
+
+                              <select
+                                value={editPaidBy}
+                                onChange={(e) => setEditPaidBy(e.target.value)}
+                              >
+                                {trip.members.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    Paid by {m.name}
+                                  </option>
+                                ))}
+                              </select>
+
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem', fontSize: '0.85rem' }}>
+                                {trip.members.map((m) => (
+                                  <label
+                                    key={m.id}
+                                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', cursor: 'pointer' }}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={editParticipants.includes(m.id)}
+                                      onChange={() => toggleEditParticipant(m.id)}
+                                    />
+                                    {m.name}
+                                  </label>
+                                ))}
+                              </div>
+
+                              <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
+                                <button
+                                  type="button"
+                                  onClick={cancelEdit}
+                                  disabled={savingEdit}
+                                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.82rem' }}
+                                >
+                                  <X size={14} /> Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveEdit(exp)}
+                                  disabled={savingEdit}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '0.3rem',
+                                    fontSize: '0.82rem',
+                                    background: 'var(--accent)',
+                                    color: '#fff',
+                                    border: 'none',
+                                  }}
+                                >
+                                  <Check size={14} />
+                                  {savingEdit ? 'Saving...' : 'Save'}
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: '1rem',
+                              }}
+                            >
+                              <div style={{ minWidth: 0 }}>
+                                <strong style={{ display: 'block', fontSize: '0.96rem' }}>
+                                  {capFirst(exp.title)}
+                                </strong>
+                                <div style={{ fontSize: '0.82rem', color: 'var(--muted)' }}>
+                                  Paid by {memberById[exp.paidBy] ?? 'Unknown'} · Split among{' '}
+                                  {exp.participants.map((id) => memberById[id] ?? 'Unknown').join(', ')}
+                                </div>
+                              </div>
+
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>
+                                <strong style={{ fontSize: '0.98rem', marginRight: '0.2rem' }}>
+                                  {formatPaise(exp.amountPaise, trip.currency)}
+                                </strong>
+
+                                <button
+                                  type="button"
+                                  onClick={() => startEdit(exp)}
+                                  aria-label={`Edit ${exp.title}`}
+                                  title="Edit expense"
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    padding: '0.4rem',
+                                    borderRadius: '9px',
+                                  }}
+                                >
+                                  <Pencil size={14} />
+                                </button>
+
+                                {isConfirming ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteExpense(exp.id)}
+                                    onBlur={() => setConfirmDeleteId(null)}
+                                    style={{
+                                      padding: '0.32rem 0.6rem',
+                                      fontSize: '0.76rem',
+                                      fontWeight: 700,
+                                      color: '#fff',
+                                      background: 'var(--danger)',
+                                      border: 'none',
+                                      borderRadius: '9px',
+                                    }}
+                                  >
+                                    Delete?
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(exp.id)}
+                                    aria-label={`Delete ${exp.title}`}
+                                    title="Delete expense"
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      padding: '0.4rem',
+                                      borderRadius: '9px',
+                                      color: 'var(--danger)',
+                                    }}
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </motion.li>
+                      );
+                    })}
+                  </AnimatePresence>
+                </ul>
+
+                {/* Submit & Settle Up Action Bar */}
+                <div
+                  style={{
+                    marginTop: '1.25rem',
+                    paddingTop: '1.1rem',
+                    borderTop: '1px solid var(--border)',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '0.75rem',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <div style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
+                    Done adding bills? Submit to unlock Settle Up &amp; download the summary PDF.
+                  </div>
+                  <motion.button
+                    type="button"
+                    whileHover={{ y: -1.5 }}
+                    whileTap={{ scale: 0.97 }}
+                    transition={SPRING}
+                    onClick={handleSubmitAndGenerate}
                     style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
+                      display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '1rem',
-                      padding: '0.65rem 0.85rem',
-                      border: '1px solid #e5e7eb',
-                      borderRadius: '6px',
+                      gap: '0.45rem',
+                      background: 'var(--accent)',
+                      color: '#ffffff',
+                      border: 'none',
+                      padding: '0.72rem 1.15rem',
+                      fontWeight: 700,
+                      boxShadow: '0 8px 20px -6px rgba(15, 118, 110, 0.35)',
                     }}
                   >
-                    <div>
-                      <strong>{exp.title}</strong>
-                      <div style={{ fontSize: '0.85rem', color: '#555' }}>
-                        Paid by {memberById[exp.paidBy] ?? 'Unknown'} · Split among{' '}
-                        {exp.participants.map((id) => memberById[id] ?? 'Unknown').join(', ')}
-                      </div>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                      <strong>{formatPaise(exp.amountPaise, trip.currency)}</strong>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteExpense(exp.id)}
-                        aria-label={`Delete ${exp.title}`}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          padding: '0.35rem',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+                    <span>Submit &amp; Settle Up</span>
+                    <ArrowRight size={16} />
+                  </motion.button>
+                </div>
+              </>
             )}
           </section>
         </div>
       ) : (
-        <SettleUpView trip={trip} />
+        <div style={{ display: 'grid', gap: '1rem' }}>
+          {/* Action bar above Settle Up */}
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '0.65rem',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+            }}
+          >
+            <button
+              type="button"
+              onClick={handleRevertToEdit}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                fontSize: '0.85rem',
+                fontWeight: 600,
+              }}
+            >
+              <ArrowLeft size={15} />
+              Edit / Add More Expenses
+            </button>
+
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              transition={SPRING}
+              onClick={handleDownloadPdfAgain}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                fontSize: '0.85rem',
+                fontWeight: 700,
+                background: 'var(--accent)',
+                color: '#ffffff',
+                border: 'none',
+              }}
+            >
+              <FileDown size={15} />
+              Download Summary PDF
+            </motion.button>
+          </div>
+
+          <SettleUpView trip={trip} />
+        </div>
       )}
     </main>
   );
