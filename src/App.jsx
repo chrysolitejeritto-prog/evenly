@@ -44,6 +44,60 @@ export default function App() {
     await supabase.auth.signOut();
   }
 
+  if (authLoading) {
+    return (
+      <main style={{ maxWidth: '480px', margin: '6rem auto', padding: '0 1rem', textAlign: 'center' }}>
+        <p style={{ color: 'var(--muted)' }}>Loading...</p>
+      </main>
+    );
+  }
+
+  if (!user) {
+    return (
+      <main
+        style={{
+          maxWidth: '420px',
+          margin: '18vh auto 0',
+          padding: '2rem 1.5rem',
+          textAlign: 'center',
+          display: 'grid',
+          gap: '1rem',
+          justifyItems: 'center',
+          borderRadius: '16px',
+          border: '1px solid var(--border)',
+          background: '#ffffff',
+          boxShadow: '0 8px 30px rgba(0, 0, 0, 0.06)',
+        }}
+      >
+        <h1 style={{ margin: 0, fontSize: '1.75rem' }}>Evenly</h1>
+        <p style={{ margin: 0, color: 'var(--muted)', fontSize: '0.92rem', lineHeight: 1.5 }}>
+          Sign in with your Google account to create trips, split expenses, and confirm payments securely.
+        </p>
+        <button
+          type="button"
+          onClick={handleSignIn}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.5rem',
+            padding: '0.7rem 1.4rem',
+            fontSize: '0.92rem',
+            fontWeight: 700,
+            background: 'var(--accent)',
+            color: '#fff',
+            border: 'none',
+            borderRadius: '999px',
+            cursor: 'pointer',
+            marginTop: '0.25rem',
+          }}
+        >
+          <LogIn size={16} />
+          Continue with Google
+        </button>
+      </main>
+    );
+  }
+
   const displayName =
     user?.user_metadata?.full_name ||
     user?.user_metadata?.name ||
@@ -64,64 +118,40 @@ export default function App() {
           gap: '0.6rem',
         }}
       >
-        {!authLoading &&
-          (user ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
-              {avatarUrl && (
-                <img
-                  src={avatarUrl}
-                  alt={displayName}
-                  referrerPolicy="no-referrer"
-                  style={{
-                    width: '28px',
-                    height: '28px',
-                    borderRadius: '999px',
-                    objectFit: 'cover',
-                    border: '1px solid var(--border)',
-                  }}
-                />
-              )}
-              <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>
-                {displayName}
-              </span>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.3rem',
-                  padding: '0.3rem 0.65rem',
-                  fontSize: '0.78rem',
-                  fontWeight: 600,
-                }}
-              >
-                <LogOut size={13} />
-                Sign out
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={handleSignIn}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+          {avatarUrl && (
+            <img
+              src={avatarUrl}
+              alt={displayName}
+              referrerPolicy="no-referrer"
               style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-                padding: '0.4rem 0.85rem',
-                fontSize: '0.82rem',
-                fontWeight: 700,
-                background: 'var(--accent)',
-                color: '#fff',
-                border: 'none',
+                width: '28px',
+                height: '28px',
                 borderRadius: '999px',
-                cursor: 'pointer',
+                objectFit: 'cover',
+                border: '1px solid var(--border)',
               }}
-            >
-              <LogIn size={14} />
-              Sign in with Google
-            </button>
-          ))}
+            />
+          )}
+          <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>
+            {displayName}
+          </span>
+          <button
+            type="button"
+            onClick={handleSignOut}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.3rem',
+              padding: '0.3rem 0.65rem',
+              fontSize: '0.78rem',
+              fontWeight: 600,
+            }}
+          >
+            <LogOut size={13} />
+            Sign out
+          </button>
+        </div>
       </header>
 
       <Routes>

@@ -9,7 +9,6 @@ import {
   Share2,
   Users,
   X,
-  Zap,
   GitCompareArrows,
   Clock,
 } from 'lucide-react';
@@ -179,7 +178,7 @@ export default function Home() {
           >
             <div style={styles.eyebrow}>
               <span style={styles.eyebrowDot} />
-              Zero sign-up · Instant UPI settlement
+              Google verified · Instant UPI settlement
             </div>
 
             <h1 style={styles.heroTitle}>
@@ -197,11 +196,11 @@ export default function Home() {
             <div style={styles.trustGrid}>
               <div style={styles.trustItem}>
                 <div style={styles.trustIconBox}>
-                  <Zap size={15} color="#0f766e" />
+                  <ShieldCheck size={15} color="#0f766e" />
                 </div>
                 <div>
-                  <div style={styles.trustLabel}>No accounts needed</div>
-                  <div style={styles.trustSub}>Share one link &amp; start</div>
+                  <div style={styles.trustLabel}>Google verified</div>
+                  <div style={styles.trustSub}>Only invited members enter</div>
                 </div>
               </div>
               <div style={styles.trustItem}>
@@ -279,7 +278,7 @@ export default function Home() {
                   <input
                     id="friend-input"
                     type="text"
-                    placeholder="Type a name & press Enter (or comma-separated)"
+                    placeholder="Enter exact Google name & press Enter"
                     value={friendDraft}
                     onChange={(e) => {
                       const val = e.target.value;
@@ -403,7 +402,7 @@ export default function Home() {
               step: '01',
               icon: Users,
               title: 'Spin up a room',
-              desc: 'Add your trip name and friends. No downloads, no OTPs, no forced sign-ups.',
+              desc: "Add your trip name and friends' exact Google names so only they can join.",
             },
             {
               step: '02',

@@ -63,6 +63,7 @@ export default function AddExpenseForm({ members, onAdd }) {
   return (
     <form
       onSubmit={handleSubmit}
+      autoComplete="off"
       style={{
         display: 'grid',
         gap: '0.85rem',
@@ -83,8 +84,13 @@ export default function AddExpenseForm({ members, onAdd }) {
           </label>
           <input
             id="exp-title"
+            name="bill_title_no_autofill"
             type="text"
-            placeholder="e.g., Dinner"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            data-lpignore="true"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             required
@@ -101,9 +107,13 @@ export default function AddExpenseForm({ members, onAdd }) {
           </label>
           <input
             id="exp-amount"
+            name="bill_amount_no_autofill"
             type="text"
             inputMode="decimal"
-            placeholder="e.g., 1200.50"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            data-lpignore="true"
             value={amountInput}
             onChange={(e) => setAmountInput(e.target.value)}
             required

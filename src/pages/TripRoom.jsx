@@ -250,6 +250,55 @@ export default function TripRoom({ user, onSignIn }) {
     );
   }
 
+  // Name-match access gate: only the room creator or a member whose Google name matches can enter
+  const googleName = (
+    user?.user_metadata?.full_name ||
+    user?.user_metadata?.name ||
+    ''
+  ).trim();
+  const isCreator = Boolean(user && trip.createdBy && user.id === trip.createdBy);
+  const nameMatchesMember = trip.members.some(
+    (m) => m.name.trim().toLowerCase() === googleName.toLowerCase()
+  );
+
+  if (trip.createdBy && !isCreator && !nameMatchesMember) {
+    return (
+      <main
+        style={{
+          maxWidth: '480px',
+          margin: '4rem auto',
+          padding: '2rem 1.5rem',
+          textAlign: 'center',
+          display: 'grid',
+          gap: '0.85rem',
+          justifyItems: 'center',
+          borderRadius: '16px',
+          border: '1px solid var(--border)',
+          background: '#ffffff',
+        }}
+      >
+        <Lock size={28} color="var(--danger)" />
+        <h2 style={{ margin: 0 }}>Access Restricted</h2>
+        <p style={{ margin: 0, color: 'var(--muted)', fontSize: '0.9rem', lineHeight: 1.5 }}>
+          You are signed in as <strong>{googleName || user?.email}</strong>, which isn&apos;t listed
+          in <strong>{trip.name}</strong>. Ask the room creator to add your exact Google name.
+        </p>
+        <Link
+          to="/"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.35rem',
+            fontWeight: 600,
+          }}
+        >
+          <ArrowLeft size={15} />
+          Back to Home
+        </Link>
+      </main>
+    );
+  }
+
   const memberById = Object.fromEntries(trip.members.map((m) => [m.id, m.name]));
   const totalSpendPaise = trip.expenses.reduce((sum, e) => sum + e.amountPaise, 0);
   const perPersonPaise =
@@ -572,6 +621,7 @@ export default function TripRoom({ user, onSignIn }) {
                               <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '0.6rem' }}>
                                 <input
                                   type="text"
+                                  autoComplete="off"
                                   value={editTitle}
                                   onChange={(e) => setEditTitle(e.target.value)}
                                   placeholder="What for?"
@@ -579,6 +629,7 @@ export default function TripRoom({ user, onSignIn }) {
                                 <input
                                   type="number"
                                   step="0.01"
+                                  autoComplete="off"
                                   value={editAmount}
                                   onChange={(e) => setEditAmount(e.target.value)}
                                   placeholder="Amount (₹)"
