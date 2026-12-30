@@ -96,6 +96,40 @@ export async function addExpense(tripId, { title, amountPaise, paidBy, participa
   throwIfError(error, 'Could not add expense.');
   return data;
 }
+/**
+ * Updates an existing expense row in a trip (bill creator or room creator only).
+ * @param {string} tripId
+ * @param {string} expenseId
+ * @param {{ title: string, amountPaise: number, paidBy: string, participants: string[] }} input
+ * @returns {Promise<object>} updated trip
+ */
+export async function updateExpense(tripId, expenseId, { title, amountPaise, paidBy, participants }) {
+  const cleanTitle = cleanText(title);
+  if (!cleanTitle) {
+    throw new Error('Expense title is required.');
+  }
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+    throw new Error('Expense amountPaise must be a positive integer.');
+  }
+
+  const uniqueParticipants = [...new Set(Array.isArray(participants) ? participants : [])];
+  if (uniqueParticipants.length === 0) {
+    throw new Error('Select at least one valid participant.');
+  }
+
+  const { data, error } = await supabase.rpc('update_expense', {
+    p_trip_id: tripId,
+    p_expense_id: expenseId,
+    p_title: cleanTitle,
+    p_amount_paise: amountPaise,
+    p_paid_by: paidBy,
+    p_participants: uniqueParticipants,
+  });
+
+  throwIfError(error, 'Could not update expense.');
+  return data;
+}
+
 
 /**
  * Deletes an expense row from a trip by expense ID.

@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   RotateCcw,
   XCircle,
+  UserCheck,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { computeBalances, simplifyTransfers } from '../utils/settle.js';
@@ -37,6 +38,17 @@ function getTransferKey(t) {
 }
 
 export default function SettleUpView({ trip }) {
+  const userStorageKey = `evenly_active_member_${trip.id}`;
+
+  const [activeMemberId, setActiveMemberId] = useState(() => {
+    try {
+      const saved = localStorage.getItem(userStorageKey);
+      return saved && trip.members.some((m) => m.id === saved) ? saved : '';
+    } catch {
+      return '';
+    }
+  });
+
   const [upiByMember, setUpiByMember] = useState({});
   const [expandedUpiKey, setExpandedUpiKey] = useState(null);
   const [markingKey, setMarkingKey] = useState(null);
@@ -48,6 +60,18 @@ export default function SettleUpView({ trip }) {
   const [loadingSettlements, setLoadingSettlements] = useState(true);
   const [busyKey, setBusyKey] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    try {
+      if (activeMemberId) {
+        localStorage.setItem(userStorageKey, activeMemberId);
+      } else {
+        localStorage.removeItem(userStorageKey);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [activeMemberId, userStorageKey]);
 
   const loadSettlements = useCallback(async () => {
     setLoadingSettlements(true);
@@ -194,6 +218,64 @@ export default function SettleUpView({ trip }) {
         </p>
       )}
 
+      {/* Who are you? Identity Picker */}
+      <div
+        style={{
+          display: 'grid',
+          gap: '0.55rem',
+          padding: '0.85rem 1rem',
+          borderRadius: '12px',
+          background: 'rgba(15, 118, 110, 0.06)',
+          border: '1px solid rgba(15, 118, 110, 0.18)',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.4rem',
+            fontSize: '0.84rem',
+            fontWeight: 700,
+            color: 'var(--text)',
+          }}
+        >
+          <UserCheck size={15} color="var(--accent)" />
+          <span>
+            {activeMemberId
+              ? `Viewing as ${memberById[activeMemberId]}`
+              : 'Who are you? Select your name to pay or confirm:'}
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+          {trip.members.map((m) => {
+            const isSelected = activeMemberId === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => {
+                  setActiveMemberId(isSelected ? '' : m.id);
+                  setMarkingKey(null);
+                  setExpandedUpiKey(null);
+                }}
+                style={{
+                  padding: '0.35rem 0.75rem',
+                  borderRadius: '999px',
+                  fontSize: '0.82rem',
+                  fontWeight: isSelected ? 700 : 500,
+                  background: isSelected ? 'var(--accent)' : '#ffffff',
+                  color: isSelected ? '#ffffff' : 'var(--text)',
+                  border: isSelected ? '1px solid var(--accent)' : '1px solid var(--border)',
+                }}
+              >
+                {m.name}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* All Closed Banner */}
       {allClosed && (
         <div
@@ -229,6 +311,7 @@ export default function SettleUpView({ trip }) {
             const bal = balances[m.id] ?? 0;
             const isPositive = bal > 0;
             const isNegative = bal < 0;
+            const isMe = activeMemberId === m.id;
             return (
               <li
                 key={m.id}
@@ -239,7 +322,9 @@ export default function SettleUpView({ trip }) {
                   alignItems: 'center',
                 }}
               >
-                <span style={{ fontWeight: 500 }}>{m.name}</span>
+                <span style={{ fontWeight: isMe ? 700 : 500 }}>
+                  {m.name} {isMe && <span style={{ fontSize: '0.75rem', color: 'var(--accent)' }}>(You)</span>}
+                </span>
                 <strong
                   style={{
                     color: isPositive ? '#34d399' : isNegative ? '#f87171' : 'var(--muted)',
@@ -254,7 +339,7 @@ export default function SettleUpView({ trip }) {
         </ul>
       </div>
 
-      {/* Transfers + Two-Sided Confirmation + UPI */}
+      {/* Transfers + Role-Locked Two-Sided Confirmation + UPI */}
       <div style={{ display: 'grid', gap: '0.65rem' }}>
         <div
           style={{
@@ -299,8 +384,11 @@ export default function SettleUpView({ trip }) {
             const status = record?.status ?? 'unpaid';
             const isBusy = busyKey === tKey;
 
-            const isUpiOpen = expandedUpiKey === tKey && status === 'unpaid';
-            const isMarkingOpen = markingKey === tKey && status === 'unpaid';
+            const isPayer = activeMemberId === t.from;
+            const isReceiver = activeMemberId === t.to;
+
+            const isUpiOpen = expandedUpiKey === tKey && status === 'unpaid' && isPayer;
+            const isMarkingOpen = markingKey === tKey && status === 'unpaid' && isPayer;
             const upiId = upiByMember[t.to] ?? '';
             const isValidUpi = upiId.includes('@') && upiId.trim().length >= 5;
 
@@ -358,7 +446,7 @@ export default function SettleUpView({ trip }) {
                       {formatPaise(t.amountPaise, trip.currency)}
                     </strong>
 
-                    {status === 'unpaid' && (
+                    {status === 'unpaid' && isPayer && (
                       <>
                         {trip.currency === 'INR' && (
                           <button
@@ -407,6 +495,18 @@ export default function SettleUpView({ trip }) {
                       </>
                     )}
 
+                    {status === 'unpaid' && !isPayer && (
+                      <span
+                        style={{
+                          fontSize: '0.76rem',
+                          color: 'var(--muted)',
+                          fontWeight: 500,
+                        }}
+                      >
+                        {isReceiver ? `Waiting for ${fromName} to pay` : 'Unpaid'}
+                      </span>
+                    )}
+
                     {status === 'pending' && (
                       <span
                         style={{
@@ -447,7 +547,7 @@ export default function SettleUpView({ trip }) {
                   </div>
                 </div>
 
-                {/* Mark as Paid panel (optional UTR) */}
+                {/* Mark as Paid panel (only Payer) */}
                 {isMarkingOpen && (
                   <div
                     style={{
@@ -494,7 +594,7 @@ export default function SettleUpView({ trip }) {
                   </div>
                 )}
 
-                {/* Pending Confirmation panel (for Receiver) */}
+                {/* Pending Confirmation panel (Confirm/Reject locked to Receiver) */}
                 {status === 'pending' && (
                   <div
                     style={{
@@ -509,7 +609,9 @@ export default function SettleUpView({ trip }) {
                     }}
                   >
                     <div style={{ color: 'var(--muted)' }}>
-                      Waiting for <strong>{toName}</strong> to confirm.
+                      {isReceiver
+                        ? `Did you receive ${formatPaise(t.amountPaise, trip.currency)} from ${fromName}?`
+                        : `Waiting for ${toName} to confirm.`}
                       {record?.utr && (
                         <span>
                           {' '}
@@ -517,7 +619,46 @@ export default function SettleUpView({ trip }) {
                         </span>
                       )}
                     </div>
-                    <div style={{ display: 'flex', gap: '0.45rem' }}>
+
+                    {isReceiver ? (
+                      <div style={{ display: 'flex', gap: '0.45rem' }}>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleResetStatus(tKey)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.25rem',
+                            padding: '0.3rem 0.6rem',
+                            fontSize: '0.78rem',
+                            color: 'var(--danger)',
+                          }}
+                        >
+                          <XCircle size={13} />
+                          Not Received
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleConfirmReceived(tKey)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.25rem',
+                            padding: '0.3rem 0.65rem',
+                            fontSize: '0.78rem',
+                            fontWeight: 700,
+                            background: '#10b981',
+                            color: '#022c22',
+                            border: 'none',
+                          }}
+                        >
+                          <CheckCircle2 size={13} />
+                          {isBusy ? 'Confirming...' : 'Confirm Received'}
+                        </button>
+                      </div>
+                    ) : isPayer ? (
                       <button
                         type="button"
                         disabled={isBusy}
@@ -526,38 +667,22 @@ export default function SettleUpView({ trip }) {
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '0.25rem',
-                          padding: '0.3rem 0.6rem',
-                          fontSize: '0.78rem',
-                          color: 'var(--danger)',
-                        }}
-                      >
-                        <XCircle size={13} />
-                        Not Received
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleConfirmReceived(tKey)}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.25rem',
-                          padding: '0.3rem 0.65rem',
-                          fontSize: '0.78rem',
-                          fontWeight: 700,
-                          background: '#10b981',
-                          color: '#022c22',
+                          background: 'transparent',
                           border: 'none',
+                          boxShadow: 'none',
+                          padding: '0.15rem 0.35rem',
+                          fontSize: '0.74rem',
+                          color: 'var(--muted)',
                         }}
                       >
-                        <CheckCircle2 size={13} />
-                        {isBusy ? 'Confirming...' : 'Confirm Received'}
+                        <RotateCcw size={12} />
+                        Undo
                       </button>
-                    </div>
+                    ) : null}
                   </div>
                 )}
 
-                {/* Undo link for Closed transfers */}
+                {/* Undo link for Closed transfers (Receiver only) */}
                 {status === 'confirmed' && (
                   <div
                     style={{
@@ -569,29 +694,31 @@ export default function SettleUpView({ trip }) {
                     }}
                   >
                     <span>{record?.utr ? `Verified · UTR: ${record.utr}` : 'Confirmed received'}</span>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleResetStatus(tKey)}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.25rem',
-                        background: 'transparent',
-                        border: 'none',
-                        boxShadow: 'none',
-                        padding: '0.15rem 0.35rem',
-                        fontSize: '0.74rem',
-                        color: 'var(--muted)',
-                      }}
-                    >
-                      <RotateCcw size={12} />
-                      Reopen
-                    </button>
+                    {isReceiver && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleResetStatus(tKey)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.25rem',
+                          background: 'transparent',
+                          border: 'none',
+                          boxShadow: 'none',
+                          padding: '0.15rem 0.35rem',
+                          fontSize: '0.74rem',
+                          color: 'var(--muted)',
+                        }}
+                      >
+                        <RotateCcw size={12} />
+                        Reopen
+                      </button>
+                    )}
                   </div>
                 )}
 
-                {/* UPI Pay Panel */}
+                {/* UPI Pay Panel (only Payer) */}
                 {isUpiOpen && (
                   <div
                     style={{

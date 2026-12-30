@@ -14,8 +14,9 @@ import {
   Lock,
   CheckCircle2,
   ArrowRight,
+  LogIn,
 } from 'lucide-react';
-import { getTrip, addExpense, deleteExpense } from '../utils/storage.js';
+import { getTrip, addExpense, updateExpense, deleteExpense } from '../utils/storage.js';
 import { formatPaise } from '../utils/format.js';
 import { downloadTripSummaryPdf } from '../utils/exportPdf.js';
 import AddExpenseForm from '../components/AddExpenseForm.jsx';
@@ -28,7 +29,7 @@ function capFirst(str = '') {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
 }
 
-export default function TripRoom() {
+export default function TripRoom({ user, onSignIn }) {
   const { tripId } = useParams();
   const [trip, setTrip] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -70,7 +71,18 @@ export default function TripRoom() {
     fetchTrip();
   }, [fetchTrip]);
 
+  function canModifyExpense(exp) {
+    // Allow legacy expenses/trips with no creator recorded
+    if (!exp.createdBy && !trip?.createdBy) return true;
+    if (!user) return false;
+    return user.id === exp.createdBy || user.id === trip?.createdBy;
+  }
+
   async function handleAddExpense(expenseData) {
+    if (!user) {
+      setActionError('Please sign in with Google to add expenses.');
+      return;
+    }
     const updated = await addExpense(trip.id, expenseData);
     setTrip(updated);
     if (isSubmitted) setIsSubmitted(false);
@@ -118,8 +130,7 @@ export default function TripRoom() {
     const amountPaise = Math.round(numAmount * 100);
     setSavingEdit(true);
     try {
-      await deleteExpense(trip.id, exp.id);
-      const updated = await addExpense(trip.id, {
+      const updated = await updateExpense(trip.id, exp.id, {
         title,
         amountPaise,
         paidBy: editPaidBy,
@@ -458,11 +469,50 @@ export default function TripRoom() {
 
       {activeTab === 'expenses' ? (
         <div style={{ display: 'grid', gap: '1.25rem' }}>
-          <AddExpenseForm
-            key={trip.id}
-            members={trip.members}
-            onAdd={handleAddExpense}
-          />
+          {user ? (
+            <AddExpenseForm
+              key={trip.id}
+              members={trip.members}
+              onAdd={handleAddExpense}
+            />
+          ) : (
+            <section
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '1rem',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div>
+                <h3 style={{ margin: '0 0 0.2rem' }}>Sign in to add or manage bills</h3>
+                <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--muted)' }}>
+                  Only the person who added a bill (or the room creator) can edit or delete it.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onSignIn}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  padding: '0.5rem 0.95rem',
+                  fontSize: '0.85rem',
+                  fontWeight: 700,
+                  background: 'var(--accent)',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: '999px',
+                  cursor: 'pointer',
+                }}
+              >
+                <LogIn size={14} />
+                Sign in with Google
+              </button>
+            </section>
+          )}
 
           <section>
             <div
@@ -505,6 +555,7 @@ export default function TripRoom() {
                     {[...trip.expenses].reverse().map((exp) => {
                       const isEditing = editingId === exp.id;
                       const isConfirming = confirmDeleteId === exp.id;
+                      const canModify = canModifyExpense(exp);
 
                       return (
                         <motion.li
@@ -613,54 +664,71 @@ export default function TripRoom() {
                                   {formatPaise(exp.amountPaise, trip.currency)}
                                 </strong>
 
-                                <button
-                                  type="button"
-                                  onClick={() => startEdit(exp)}
-                                  aria-label={`Edit ${exp.title}`}
-                                  title="Edit expense"
-                                  style={{
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    padding: '0.4rem',
-                                    borderRadius: '9px',
-                                  }}
-                                >
-                                  <Pencil size={14} />
-                                </button>
+                                {canModify ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => startEdit(exp)}
+                                      aria-label={`Edit ${exp.title}`}
+                                      title="Edit expense"
+                                      style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        padding: '0.4rem',
+                                        borderRadius: '9px',
+                                      }}
+                                    >
+                                      <Pencil size={14} />
+                                    </button>
 
-                                {isConfirming ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteExpense(exp.id)}
-                                    onBlur={() => setConfirmDeleteId(null)}
-                                    style={{
-                                      padding: '0.32rem 0.6rem',
-                                      fontSize: '0.76rem',
-                                      fontWeight: 700,
-                                      color: '#fff',
-                                      background: 'var(--danger)',
-                                      border: 'none',
-                                      borderRadius: '9px',
-                                    }}
-                                  >
-                                    Delete?
-                                  </button>
+                                    {isConfirming ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteExpense(exp.id)}
+                                        onBlur={() => setConfirmDeleteId(null)}
+                                        style={{
+                                          padding: '0.32rem 0.6rem',
+                                          fontSize: '0.76rem',
+                                          fontWeight: 700,
+                                          color: '#fff',
+                                          background: 'var(--danger)',
+                                          border: 'none',
+                                          borderRadius: '9px',
+                                        }}
+                                      >
+                                        Delete?
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteId(exp.id)}
+                                        aria-label={`Delete ${exp.title}`}
+                                        title="Delete expense"
+                                        style={{
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          padding: '0.4rem',
+                                          borderRadius: '9px',
+                                          color: 'var(--danger)',
+                                        }}
+                                      >
+                                        <Trash2 size={14} />
+                                      </button>
+                                    )}
+                                  </>
                                 ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteId(exp.id)}
-                                    aria-label={`Delete ${exp.title}`}
-                                    title="Delete expense"
+                                  <span
+                                    title="Only the bill creator or room creator can edit or delete this"
                                     style={{
                                       display: 'inline-flex',
                                       alignItems: 'center',
+                                      color: 'var(--muted)',
                                       padding: '0.4rem',
-                                      borderRadius: '9px',
-                                      color: 'var(--danger)',
+                                      opacity: 0.6,
                                     }}
                                   >
-                                    <Trash2 size={14} />
-                                  </button>
+                                    <Lock size={13} />
+                                  </span>
                                 )}
                               </div>
                             </div>
