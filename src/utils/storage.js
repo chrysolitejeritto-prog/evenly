@@ -1,0 +1,114 @@
+import { nanoid } from 'nanoid';
+import { supabase } from './supabaseClient.js';
+
+function cleanText(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function throwIfError(error, fallback) {
+  if (error) {
+    throw new Error(error.message || fallback);
+  }
+}
+
+/**
+ * Creates a new trip with a nanoid(12) ID and stable member IDs.
+ * @param {{ name: string, currency?: string, memberNames: string[] }} input
+ * @returns {Promise<object>} created trip
+ */
+export async function createTrip({ name, currency = 'INR', memberNames }) {
+  const cleanName = cleanText(name);
+  if (!cleanName) {
+    throw new Error('Trip name is required.');
+  }
+
+  const names = (Array.isArray(memberNames) ? memberNames : [])
+    .map(cleanText)
+    .filter(Boolean);
+
+  if (names.length < 2) {
+    throw new Error('Add at least 2 members to create a trip.');
+  }
+  if (new Set(names.map((n) => n.toLowerCase())).size !== names.length) {
+    throw new Error('Member names must be unique.');
+  }
+
+  const members = names.map((n) => ({ id: nanoid(8), name: n }));
+
+  const { data, error } = await supabase.rpc('create_trip', {
+    p_id: nanoid(12),
+    p_name: cleanName,
+    p_currency: currency,
+    p_members: members,
+  });
+
+  throwIfError(error, 'Could not create trip.');
+  return data;
+}
+
+/**
+ * Fetches a single trip by exact ID.
+ * Returns null if not found; throws on network/server errors.
+ * @param {string} tripId
+ * @returns {Promise<object | null>}
+ */
+export async function getTrip(tripId) {
+  const cleanId = cleanText(tripId);
+  if (!cleanId) return null;
+
+  const { data, error } = await supabase.rpc('get_trip', {
+    p_trip_id: cleanId,
+  });
+
+  throwIfError(error, 'Could not load trip.');
+  return data ?? null;
+}
+
+/**
+ * Adds a new expense row to a trip.
+ * @param {string} tripId
+ * @param {{ title: string, amountPaise: number, paidBy: string, participants: string[] }} input
+ * @returns {Promise<object>} updated trip
+ */
+export async function addExpense(tripId, { title, amountPaise, paidBy, participants }) {
+  const cleanTitle = cleanText(title);
+  if (!cleanTitle) {
+    throw new Error('Expense title is required.');
+  }
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+    throw new Error('Expense amountPaise must be a positive integer.');
+  }
+
+  const uniqueParticipants = [...new Set(Array.isArray(participants) ? participants : [])];
+  if (uniqueParticipants.length === 0) {
+    throw new Error('Select at least one valid participant.');
+  }
+
+  const { data, error } = await supabase.rpc('add_expense', {
+    p_trip_id: tripId,
+    p_id: nanoid(10),
+    p_title: cleanTitle,
+    p_amount_paise: amountPaise,
+    p_paid_by: paidBy,
+    p_participants: uniqueParticipants,
+  });
+
+  throwIfError(error, 'Could not add expense.');
+  return data;
+}
+
+/**
+ * Deletes an expense row from a trip by expense ID.
+ * @param {string} tripId
+ * @param {string} expenseId
+ * @returns {Promise<object>} updated trip
+ */
+export async function deleteExpense(tripId, expenseId) {
+  const { data, error } = await supabase.rpc('delete_expense', {
+    p_trip_id: tripId,
+    p_expense_id: expenseId,
+  });
+
+  throwIfError(error, 'Could not delete expense.');
+  return data;
+}
