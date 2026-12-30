@@ -1,8 +1,24 @@
-import { useMemo, useState } from 'react';
-import { ArrowRight, IndianRupee, CheckCircle2, Smartphone, Copy, Check } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  IndianRupee,
+  CheckCircle2,
+  Smartphone,
+  Copy,
+  Check,
+  Clock,
+  ShieldCheck,
+  RotateCcw,
+  XCircle,
+} from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { computeBalances, simplifyTransfers } from '../utils/settle.js';
 import { formatPaise } from '../utils/format.js';
+import {
+  getSettlements,
+  upsertSettlement,
+  deleteSettlement,
+} from '../utils/storage.js';
 
 function buildUpiUrl({ upiId, payeeName, amountPaise, note }) {
   const amount = (amountPaise / 100).toFixed(2);
@@ -16,10 +32,39 @@ function buildUpiUrl({ upiId, payeeName, amountPaise, note }) {
   return `upi://pay?${params.toString()}`;
 }
 
+function getTransferKey(t) {
+  return `${t.from}__${t.to}__${t.amountPaise}`;
+}
+
 export default function SettleUpView({ trip }) {
   const [upiByMember, setUpiByMember] = useState({});
-  const [expandedKey, setExpandedKey] = useState(null);
+  const [expandedUpiKey, setExpandedUpiKey] = useState(null);
+  const [markingKey, setMarkingKey] = useState(null);
+  const [utrInput, setUtrInput] = useState('');
   const [copiedSummary, setCopiedSummary] = useState(false);
+
+  // Synced from Supabase: { [transferKey]: { status: 'pending' | 'confirmed', utr: string, updatedAt: number } }
+  const [settlements, setSettlements] = useState({});
+  const [loadingSettlements, setLoadingSettlements] = useState(true);
+  const [busyKey, setBusyKey] = useState(null);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const loadSettlements = useCallback(async () => {
+    setLoadingSettlements(true);
+    setErrorMsg('');
+    try {
+      const data = await getSettlements(trip.id);
+      setSettlements(data);
+    } catch (err) {
+      setErrorMsg(err.message || 'Could not load payment statuses.');
+    } finally {
+      setLoadingSettlements(false);
+    }
+  }, [trip.id]);
+
+  useEffect(() => {
+    loadSettlements();
+  }, [loadSettlements]);
 
   const memberById = useMemo(
     () => Object.fromEntries(trip.members.map((m) => [m.id, m.name])),
@@ -32,16 +77,69 @@ export default function SettleUpView({ trip }) {
     return { balances: computed, transfers: simplified };
   }, [trip.members, trip.expenses]);
 
+  const confirmedCount = transfers.filter(
+    (t) => settlements[getTransferKey(t)]?.status === 'confirmed'
+  ).length;
+  const allClosed = transfers.length > 0 && confirmedCount === transfers.length;
+
+  async function handleMarkPaid(tKey) {
+    setErrorMsg('');
+    setBusyKey(tKey);
+    try {
+      const updated = await upsertSettlement(trip.id, tKey, 'pending', utrInput.trim());
+      setSettlements(updated);
+      setMarkingKey(null);
+      setUtrInput('');
+      setExpandedUpiKey(null);
+    } catch (err) {
+      setErrorMsg(err.message || 'Could not submit payment status.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleConfirmReceived(tKey) {
+    setErrorMsg('');
+    setBusyKey(tKey);
+    try {
+      const updated = await upsertSettlement(trip.id, tKey, 'confirmed');
+      setSettlements(updated);
+    } catch (err) {
+      setErrorMsg(err.message || 'Could not confirm receipt.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleResetStatus(tKey) {
+    setErrorMsg('');
+    setBusyKey(tKey);
+    try {
+      const updated = await deleteSettlement(trip.id, tKey);
+      setSettlements(updated);
+    } catch (err) {
+      setErrorMsg(err.message || 'Could not reset payment status.');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
   async function handleCopySummary() {
     const lines = [
       `${trip.name} — Settlement Summary`,
-      ...transfers.map(
-        (t) =>
-          `${memberById[t.from] ?? t.from} → ${memberById[t.to] ?? t.to}: ${formatPaise(
-            t.amountPaise,
-            trip.currency
-          )}`
-      ),
+      ...transfers.map((t) => {
+        const status = settlements[getTransferKey(t)]?.status;
+        const badge =
+          status === 'confirmed'
+            ? ' [PAID]'
+            : status === 'pending'
+            ? ' [PENDING]'
+            : '';
+        return `${memberById[t.from] ?? t.from} → ${memberById[t.to] ?? t.to}: ${formatPaise(
+          t.amountPaise,
+          trip.currency
+        )}${badge}`;
+      }),
     ];
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
@@ -79,6 +177,50 @@ export default function SettleUpView({ trip }) {
 
   return (
     <section style={{ display: 'grid', gap: '1.25rem' }}>
+      {errorMsg && (
+        <p
+          role="alert"
+          style={{
+            margin: 0,
+            padding: '0.65rem 0.9rem',
+            borderRadius: '10px',
+            background: 'rgba(239, 68, 68, 0.1)',
+            color: 'var(--danger)',
+            fontSize: '0.85rem',
+            fontWeight: 500,
+          }}
+        >
+          {errorMsg}
+        </p>
+      )}
+
+      {/* All Closed Banner */}
+      {allClosed && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.65rem',
+            padding: '0.85rem 1rem',
+            borderRadius: '12px',
+            background: 'rgba(16, 185, 129, 0.12)',
+            border: '1px solid rgba(16, 185, 129, 0.35)',
+            color: '#065f46',
+          }}
+        >
+          <ShieldCheck size={22} color="#10b981" />
+          <div>
+            <strong style={{ display: 'block', fontSize: '0.95rem' }}>
+              All Settled &amp; Closed!
+            </strong>
+            <span style={{ fontSize: '0.82rem', opacity: 0.85 }}>
+              All {transfers.length} transfer{transfers.length === 1 ? '' : 's'} have been
+              confirmed received.
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Net Balances */}
       <div>
         <h3 style={{ margin: '0 0 0.65rem' }}>Net Balances</h3>
@@ -112,10 +254,25 @@ export default function SettleUpView({ trip }) {
         </ul>
       </div>
 
-      {/* Transfers + UPI */}
+      {/* Transfers + Two-Sided Confirmation + UPI */}
       <div style={{ display: 'grid', gap: '0.65rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-          <h3 style={{ margin: 0 }}>Transfers ({transfers.length})</h3>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '0.5rem',
+            flexWrap: 'wrap',
+          }}
+        >
+          <h3 style={{ margin: 0 }}>
+            Transfers ({confirmedCount}/{transfers.length} closed)
+            {loadingSettlements && (
+              <span style={{ marginLeft: '0.5rem', fontSize: '0.78rem', color: 'var(--muted)', fontWeight: 400 }}>
+                Syncing...
+              </span>
+            )}
+          </h3>
           <button
             type="button"
             onClick={handleCopySummary}
@@ -134,11 +291,16 @@ export default function SettleUpView({ trip }) {
         </div>
 
         <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: '0.65rem' }}>
-          {transfers.map((t, idx) => {
+          {transfers.map((t) => {
             const fromName = memberById[t.from] ?? t.from;
             const toName = memberById[t.to] ?? t.to;
-            const rowKey = `${t.from}-${t.to}-${idx}`;
-            const isOpen = expandedKey === rowKey;
+            const tKey = getTransferKey(t);
+            const record = settlements[tKey];
+            const status = record?.status ?? 'unpaid';
+            const isBusy = busyKey === tKey;
+
+            const isUpiOpen = expandedUpiKey === tKey && status === 'unpaid';
+            const isMarkingOpen = markingKey === tKey && status === 'unpaid';
             const upiId = upiByMember[t.to] ?? '';
             const isValidUpi = upiId.includes('@') && upiId.trim().length >= 5;
 
@@ -153,13 +315,15 @@ export default function SettleUpView({ trip }) {
 
             return (
               <li
-                key={rowKey}
+                key={tKey}
                 style={{
                   padding: '0.85rem 1rem',
                   display: 'grid',
                   gap: '0.7rem',
+                  opacity: status === 'confirmed' ? 0.75 : 1,
                 }}
               >
+                {/* Top row: Names + Amount + Status/Actions */}
                 <div
                   style={{
                     display: 'flex',
@@ -169,38 +333,266 @@ export default function SettleUpView({ trip }) {
                     flexWrap: 'wrap',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 600 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.45rem',
+                      fontWeight: 600,
+                      textDecoration: status === 'confirmed' ? 'line-through' : 'none',
+                    }}
+                  >
                     <span>{fromName}</span>
-                    <ArrowRight size={15} color="#34d399" />
+                    <ArrowRight size={15} color={status === 'confirmed' ? '#9ca3af' : '#34d399'} />
                     <span>{toName}</span>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                    <strong style={{ color: '#34d399', fontSize: '1rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <strong
+                      style={{
+                        color: status === 'confirmed' ? 'var(--muted)' : '#34d399',
+                        fontSize: '1rem',
+                        textDecoration: status === 'confirmed' ? 'line-through' : 'none',
+                      }}
+                    >
                       {formatPaise(t.amountPaise, trip.currency)}
                     </strong>
 
-                    {trip.currency === 'INR' && (
-                      <button
-                        type="button"
-                        onClick={() => setExpandedKey(isOpen ? null : rowKey)}
+                    {status === 'unpaid' && (
+                      <>
+                        {trip.currency === 'INR' && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setMarkingKey(null);
+                              setExpandedUpiKey(isUpiOpen ? null : tKey);
+                            }}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.3rem',
+                              padding: '0.35rem 0.65rem',
+                              fontSize: '0.8rem',
+                              fontWeight: 600,
+                            }}
+                          >
+                            <Smartphone size={13} />
+                            {isUpiOpen ? 'Hide' : 'Pay UPI'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setExpandedUpiKey(null);
+                            setUtrInput('');
+                            setMarkingKey(isMarkingOpen ? null : tKey);
+                          }}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.3rem',
+                            padding: '0.35rem 0.65rem',
+                            fontSize: '0.8rem',
+                            fontWeight: 600,
+                            background: 'var(--accent)',
+                            color: '#fff',
+                            border: 'none',
+                          }}
+                        >
+                          <Check size={13} />
+                          I&apos;ve Paid
+                        </button>
+                      </>
+                    )}
+
+                    {status === 'pending' && (
+                      <span
                         style={{
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '0.3rem',
-                          padding: '0.35rem 0.65rem',
-                          fontSize: '0.8rem',
-                          fontWeight: 600,
+                          padding: '0.25rem 0.6rem',
+                          borderRadius: '999px',
+                          fontSize: '0.76rem',
+                          fontWeight: 700,
+                          background: 'rgba(245, 158, 11, 0.14)',
+                          color: '#b45309',
                         }}
                       >
-                        <Smartphone size={13} />
-                        {isOpen ? 'Hide' : 'Pay UPI'}
-                      </button>
+                        <Clock size={12} />
+                        Pending Confirmation
+                      </span>
+                    )}
+
+                    {status === 'confirmed' && (
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.3rem',
+                          padding: '0.25rem 0.6rem',
+                          borderRadius: '999px',
+                          fontSize: '0.76rem',
+                          fontWeight: 700,
+                          background: 'rgba(16, 185, 129, 0.14)',
+                          color: '#047857',
+                        }}
+                      >
+                        <CheckCircle2 size={12} />
+                        Paid &amp; Closed
+                      </span>
                     )}
                   </div>
                 </div>
 
-                {isOpen && (
+                {/* Mark as Paid panel (optional UTR) */}
+                {isMarkingOpen && (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gap: '0.6rem',
+                      paddingTop: '0.65rem',
+                      borderTop: '1px dashed var(--border)',
+                    }}
+                  >
+                    <label style={{ display: 'grid', gap: '0.3rem', fontSize: '0.82rem', color: 'var(--muted)' }}>
+                      Optional: Enter 12-digit UPI Ref / UTR number so {toName} can verify
+                      <input
+                        type="text"
+                        placeholder="e.g. 436512345678"
+                        value={utrInput}
+                        onChange={(e) => setUtrInput(e.target.value)}
+                      />
+                    </label>
+                    <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setMarkingKey(null)}
+                        style={{ fontSize: '0.8rem', padding: '0.35rem 0.7rem' }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleMarkPaid(tKey)}
+                        style={{
+                          fontSize: '0.8rem',
+                          padding: '0.35rem 0.8rem',
+                          fontWeight: 700,
+                          background: 'var(--accent)',
+                          color: '#fff',
+                          border: 'none',
+                        }}
+                      >
+                        {isBusy ? 'Saving...' : 'Submit as Paid'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Pending Confirmation panel (for Receiver) */}
+                {status === 'pending' && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '0.6rem',
+                      paddingTop: '0.65rem',
+                      borderTop: '1px dashed var(--border)',
+                      fontSize: '0.82rem',
+                    }}
+                  >
+                    <div style={{ color: 'var(--muted)' }}>
+                      Waiting for <strong>{toName}</strong> to confirm.
+                      {record?.utr && (
+                        <span>
+                          {' '}
+                          · UTR: <strong style={{ color: 'var(--text)' }}>{record.utr}</strong>
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.45rem' }}>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleResetStatus(tKey)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.25rem',
+                          padding: '0.3rem 0.6rem',
+                          fontSize: '0.78rem',
+                          color: 'var(--danger)',
+                        }}
+                      >
+                        <XCircle size={13} />
+                        Not Received
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleConfirmReceived(tKey)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.25rem',
+                          padding: '0.3rem 0.65rem',
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          background: '#10b981',
+                          color: '#022c22',
+                          border: 'none',
+                        }}
+                      >
+                        <CheckCircle2 size={13} />
+                        {isBusy ? 'Confirming...' : 'Confirm Received'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Undo link for Closed transfers */}
+                {status === 'confirmed' && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      fontSize: '0.76rem',
+                      color: 'var(--muted)',
+                    }}
+                  >
+                    <span>{record?.utr ? `Verified · UTR: ${record.utr}` : 'Confirmed received'}</span>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleResetStatus(tKey)}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.25rem',
+                        background: 'transparent',
+                        border: 'none',
+                        boxShadow: 'none',
+                        padding: '0.15rem 0.35rem',
+                        fontSize: '0.74rem',
+                        color: 'var(--muted)',
+                      }}
+                    >
+                      <RotateCcw size={12} />
+                      Reopen
+                    </button>
+                  </div>
+                )}
+
+                {/* UPI Pay Panel */}
+                {isUpiOpen && (
                   <div
                     style={{
                       display: 'grid',
@@ -213,7 +605,7 @@ export default function SettleUpView({ trip }) {
                       Enter {toName}&apos;s UPI ID (e.g., name@okaxis)
                       <input
                         type="text"
-                        name={`upi_id_${rowKey}`}
+                        name={`upi_id_${tKey}`}
                         autoComplete="off"
                         autoCorrect="off"
                         autoCapitalize="none"
@@ -236,7 +628,6 @@ export default function SettleUpView({ trip }) {
                           paddingTop: '0.25rem',
                         }}
                       >
-                        {/* Live QR code for laptop / desktop scanning */}
                         <div
                           style={{
                             background: '#ffffff',
@@ -253,7 +644,6 @@ export default function SettleUpView({ trip }) {
                           Scan with any UPI app on your phone (GPay, PhonePe, Paytm, FamApp)
                         </span>
 
-                        {/* Direct mobile deep link */}
                         <a
                           href={upiHref}
                           style={{

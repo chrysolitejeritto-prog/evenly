@@ -112,3 +112,57 @@ export async function deleteExpense(tripId, expenseId) {
   throwIfError(error, 'Could not delete expense.');
   return data;
 }
+
+/**
+ * Fetches all settlement confirmation statuses for a trip as a map:
+ * { [transferKey]: { status: 'pending' | 'confirmed', utr: string, updatedAt: number } }
+ * @param {string} tripId
+ * @returns {Promise<Record<string, { status: string, utr: string, updatedAt: number }>>}
+ */
+export async function getSettlements(tripId) {
+  const cleanId = cleanText(tripId);
+  if (!cleanId) return {};
+
+  const { data, error } = await supabase.rpc('get_settlements', {
+    p_trip_id: cleanId,
+  });
+
+  throwIfError(error, 'Could not load settlement statuses.');
+  return data ?? {};
+}
+
+/**
+ * Saves or updates a transfer's settlement status ('pending' or 'confirmed').
+ * @param {string} tripId
+ * @param {string} transferKey
+ * @param {'pending' | 'confirmed'} status
+ * @param {string} [utr]
+ * @returns {Promise<Record<string, { status: string, utr: string, updatedAt: number }>>}
+ */
+export async function upsertSettlement(tripId, transferKey, status, utr = '') {
+  const { data, error } = await supabase.rpc('upsert_settlement', {
+    p_trip_id: cleanText(tripId),
+    p_transfer_key: cleanText(transferKey),
+    p_status: status,
+    p_utr: cleanText(utr),
+  });
+
+  throwIfError(error, 'Could not update settlement status.');
+  return data ?? {};
+}
+
+/**
+ * Resets a transfer back to unpaid (deletes its settlement row).
+ * @param {string} tripId
+ * @param {string} transferKey
+ * @returns {Promise<Record<string, { status: string, utr: string, updatedAt: number }>>}
+ */
+export async function deleteSettlement(tripId, transferKey) {
+  const { data, error } = await supabase.rpc('delete_settlement', {
+    p_trip_id: cleanText(tripId),
+    p_transfer_key: cleanText(transferKey),
+  });
+
+  throwIfError(error, 'Could not reset settlement status.');
+  return data ?? {};
+}
