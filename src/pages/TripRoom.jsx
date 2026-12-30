@@ -829,7 +829,7 @@ export default function TripRoom({ user, onSignIn }) {
             </motion.button>
           </div>
 
-          <SettleUpView trip={trip} />
+          <SettleUpView trip={trip} user={user} onSignIn={onSignIn} />
         </div>
       )}
     </main>

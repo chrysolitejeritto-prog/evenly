@@ -11,6 +11,8 @@ import {
   RotateCcw,
   XCircle,
   UserCheck,
+  LogIn,
+  Lock,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { computeBalances, simplifyTransfers } from '../utils/settle.js';
@@ -19,6 +21,8 @@ import {
   getSettlements,
   upsertSettlement,
   deleteSettlement,
+  getMemberLinks,
+  claimMember,
 } from '../utils/storage.js';
 
 function buildUpiUrl({ upiId, payeeName, amountPaise, note }) {
@@ -37,58 +41,48 @@ function getTransferKey(t) {
   return `${t.from}__${t.to}__${t.amountPaise}`;
 }
 
-export default function SettleUpView({ trip }) {
-  const userStorageKey = `evenly_active_member_${trip.id}`;
-
-  const [activeMemberId, setActiveMemberId] = useState(() => {
-    try {
-      const saved = localStorage.getItem(userStorageKey);
-      return saved && trip.members.some((m) => m.id === saved) ? saved : '';
-    } catch {
-      return '';
-    }
-  });
-
+export default function SettleUpView({ trip, user, onSignIn }) {
   const [upiByMember, setUpiByMember] = useState({});
   const [expandedUpiKey, setExpandedUpiKey] = useState(null);
   const [markingKey, setMarkingKey] = useState(null);
   const [utrInput, setUtrInput] = useState('');
   const [copiedSummary, setCopiedSummary] = useState(false);
 
-  // Synced from Supabase: { [transferKey]: { status: 'pending' | 'confirmed', utr: string, updatedAt: number } }
+  // Synced from Supabase
   const [settlements, setSettlements] = useState({});
-  const [loadingSettlements, setLoadingSettlements] = useState(true);
+  const [memberLinks, setMemberLinks] = useState({});
+  const [loadingData, setLoadingData] = useState(true);
+  const [claimingId, setClaimingId] = useState(null);
   const [busyKey, setBusyKey] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
 
-  useEffect(() => {
-    try {
-      if (activeMemberId) {
-        localStorage.setItem(userStorageKey, activeMemberId);
-      } else {
-        localStorage.removeItem(userStorageKey);
-      }
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [activeMemberId, userStorageKey]);
-
-  const loadSettlements = useCallback(async () => {
-    setLoadingSettlements(true);
+  const loadAll = useCallback(async () => {
+    setLoadingData(true);
     setErrorMsg('');
     try {
-      const data = await getSettlements(trip.id);
-      setSettlements(data);
+      const [sData, mData] = await Promise.all([
+        getSettlements(trip.id),
+        getMemberLinks(trip.id),
+      ]);
+      setSettlements(sData);
+      setMemberLinks(mData);
     } catch (err) {
-      setErrorMsg(err.message || 'Could not load payment statuses.');
+      setErrorMsg(err.message || 'Could not load settlement data.');
     } finally {
-      setLoadingSettlements(false);
+      setLoadingData(false);
     }
   }, [trip.id]);
 
   useEffect(() => {
-    loadSettlements();
-  }, [loadSettlements]);
+    loadAll();
+  }, [loadAll]);
+
+  // Locked identity derived strictly from Supabase member_links + Google auth.uid()
+  const activeMemberId = useMemo(() => {
+    if (!user) return '';
+    const match = Object.entries(memberLinks).find(([, uid]) => uid === user.id);
+    return match ? match[0] : '';
+  }, [memberLinks, user]);
 
   const memberById = useMemo(
     () => Object.fromEntries(trip.members.map((m) => [m.id, m.name])),
@@ -105,6 +99,19 @@ export default function SettleUpView({ trip }) {
     (t) => settlements[getTransferKey(t)]?.status === 'confirmed'
   ).length;
   const allClosed = transfers.length > 0 && confirmedCount === transfers.length;
+
+  async function handleClaimMember(memberId) {
+    setErrorMsg('');
+    setClaimingId(memberId);
+    try {
+      const updated = await claimMember(trip.id, memberId);
+      setMemberLinks(updated);
+    } catch (err) {
+      setErrorMsg(err.message || 'Could not claim that member.');
+    } finally {
+      setClaimingId(null);
+    }
+  }
 
   async function handleMarkPaid(tKey) {
     setErrorMsg('');
@@ -218,63 +225,112 @@ export default function SettleUpView({ trip }) {
         </p>
       )}
 
-      {/* Who are you? Identity Picker */}
-      <div
-        style={{
-          display: 'grid',
-          gap: '0.55rem',
-          padding: '0.85rem 1rem',
-          borderRadius: '12px',
-          background: 'rgba(15, 118, 110, 0.06)',
-          border: '1px solid rgba(15, 118, 110, 0.18)',
-        }}
-      >
+      {/* Locked Google-Verified Identity Banner */}
+      {!user ? (
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '0.4rem',
-            fontSize: '0.84rem',
-            fontWeight: 700,
-            color: 'var(--text)',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+            padding: '0.85rem 1rem',
+            borderRadius: '12px',
+            background: 'rgba(15, 118, 110, 0.06)',
+            border: '1px solid rgba(15, 118, 110, 0.18)',
           }}
         >
-          <UserCheck size={15} color="var(--accent)" />
-          <span>
-            {activeMemberId
-              ? `Viewing as ${memberById[activeMemberId]}`
-              : 'Who are you? Select your name to pay or confirm:'}
+          <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>
+            Sign in with Google to claim your name and pay or confirm transfers.
+          </span>
+          <button
+            type="button"
+            onClick={onSignIn}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              padding: '0.4rem 0.85rem',
+              borderRadius: '999px',
+              fontSize: '0.82rem',
+              fontWeight: 700,
+              background: 'var(--accent)',
+              color: '#fff',
+              border: 'none',
+            }}
+          >
+            <LogIn size={13} />
+            Sign in with Google
+          </button>
+        </div>
+      ) : activeMemberId ? (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.5rem',
+            padding: '0.7rem 1rem',
+            borderRadius: '12px',
+            background: 'rgba(15, 118, 110, 0.08)',
+            border: '1px solid rgba(15, 118, 110, 0.22)',
+            fontSize: '0.86rem',
+            fontWeight: 700,
+            color: 'var(--accent)',
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+            <UserCheck size={16} />
+            Verified as {memberById[activeMemberId]}
+          </span>
+          <span
+            title="Locked to your Google account"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.76rem', opacity: 0.8 }}
+          >
+            <Lock size={12} /> Locked
           </span>
         </div>
-
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
-          {trip.members.map((m) => {
-            const isSelected = activeMemberId === m.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => {
-                  setActiveMemberId(isSelected ? '' : m.id);
-                  setMarkingKey(null);
-                  setExpandedUpiKey(null);
-                }}
-                style={{
-                  padding: '0.35rem 0.75rem',
-                  borderRadius: '999px',
-                  fontSize: '0.82rem',
-                  fontWeight: isSelected ? 700 : 500,
-                  background: isSelected ? 'var(--accent)' : '#ffffff',
-                  color: isSelected ? '#ffffff' : 'var(--text)',
-                  border: isSelected ? '1px solid var(--accent)' : '1px solid var(--border)',
-                }}
-              >
-                {m.name}
-              </button>
-            );
-          })}
+      ) : (
+        <div
+          style={{
+            display: 'grid',
+            gap: '0.55rem',
+            padding: '0.85rem 1rem',
+            borderRadius: '12px',
+            background: 'rgba(15, 118, 110, 0.06)',
+            border: '1px solid rgba(15, 118, 110, 0.18)',
+          }}
+        >
+          <div style={{ fontSize: '0.84rem', fontWeight: 700 }}>
+            Claim your name once (locks permanently to your Google account):
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+            {trip.members.map((m) => {
+              const isClaimed = Boolean(memberLinks[m.id]);
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  disabled={isClaimed || claimingId !== null}
+                  onClick={() => handleClaimMember(m.id)}
+                  style={{
+                    padding: '0.35rem 0.75rem',
+                    borderRadius: '999px',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    background: isClaimed ? 'transparent' : '#ffffff',
+                    color: isClaimed ? 'var(--muted)' : 'var(--text)',
+                    border: '1px solid var(--border)',
+                    opacity: isClaimed ? 0.55 : 1,
+                  }}
+                >
+                  {claimingId === m.id ? 'Linking...' : isClaimed ? `${m.name} (Taken)` : m.name}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* All Closed Banner */}
       {allClosed && (
@@ -323,7 +379,10 @@ export default function SettleUpView({ trip }) {
                 }}
               >
                 <span style={{ fontWeight: isMe ? 700 : 500 }}>
-                  {m.name} {isMe && <span style={{ fontSize: '0.75rem', color: 'var(--accent)' }}>(You)</span>}
+                  {m.name}{' '}
+                  {isMe && (
+                    <span style={{ fontSize: '0.75rem', color: 'var(--accent)' }}>(You)</span>
+                  )}
                 </span>
                 <strong
                   style={{
@@ -339,7 +398,7 @@ export default function SettleUpView({ trip }) {
         </ul>
       </div>
 
-      {/* Transfers + Role-Locked Two-Sided Confirmation + UPI */}
+      {/* Transfers */}
       <div style={{ display: 'grid', gap: '0.65rem' }}>
         <div
           style={{
@@ -352,7 +411,7 @@ export default function SettleUpView({ trip }) {
         >
           <h3 style={{ margin: 0 }}>
             Transfers ({confirmedCount}/{transfers.length} closed)
-            {loadingSettlements && (
+            {loadingData && (
               <span style={{ marginLeft: '0.5rem', fontSize: '0.78rem', color: 'var(--muted)', fontWeight: 400 }}>
                 Syncing...
               </span>
@@ -411,7 +470,6 @@ export default function SettleUpView({ trip }) {
                   opacity: status === 'confirmed' ? 0.75 : 1,
                 }}
               >
-                {/* Top row: Names + Amount + Status/Actions */}
                 <div
                   style={{
                     display: 'flex',
@@ -496,13 +554,7 @@ export default function SettleUpView({ trip }) {
                     )}
 
                     {status === 'unpaid' && !isPayer && (
-                      <span
-                        style={{
-                          fontSize: '0.76rem',
-                          color: 'var(--muted)',
-                          fontWeight: 500,
-                        }}
-                      >
+                      <span style={{ fontSize: '0.76rem', color: 'var(--muted)', fontWeight: 500 }}>
                         {isReceiver ? `Waiting for ${fromName} to pay` : 'Unpaid'}
                       </span>
                     )}
@@ -547,7 +599,6 @@ export default function SettleUpView({ trip }) {
                   </div>
                 </div>
 
-                {/* Mark as Paid panel (only Payer) */}
                 {isMarkingOpen && (
                   <div
                     style={{
@@ -594,7 +645,6 @@ export default function SettleUpView({ trip }) {
                   </div>
                 )}
 
-                {/* Pending Confirmation panel (Confirm/Reject locked to Receiver) */}
                 {status === 'pending' && (
                   <div
                     style={{
@@ -682,7 +732,6 @@ export default function SettleUpView({ trip }) {
                   </div>
                 )}
 
-                {/* Undo link for Closed transfers (Receiver only) */}
                 {status === 'confirmed' && (
                   <div
                     style={{
@@ -718,7 +767,6 @@ export default function SettleUpView({ trip }) {
                   </div>
                 )}
 
-                {/* UPI Pay Panel (only Payer) */}
                 {isUpiOpen && (
                   <div
                     style={{

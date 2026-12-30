@@ -200,3 +200,36 @@ export async function deleteSettlement(tripId, transferKey) {
   throwIfError(error, 'Could not reset settlement status.');
   return data ?? {};
 }
+
+/**
+ * Fetches claimed member links for a trip: { [memberId]: userId }
+ * @param {string} tripId
+ * @returns {Promise<Record<string, string>>}
+ */
+export async function getMemberLinks(tripId) {
+  const cleanId = cleanText(tripId);
+  if (!cleanId) return {};
+
+  const { data, error } = await supabase.rpc('get_member_links', {
+    p_trip_id: cleanId,
+  });
+
+  throwIfError(error, 'Could not load member links.');
+  return data ?? {};
+}
+
+/**
+ * Permanently links the signed-in Google user to one member in this trip.
+ * @param {string} tripId
+ * @param {string} memberId
+ * @returns {Promise<Record<string, string>>}
+ */
+export async function claimMember(tripId, memberId) {
+  const { data, error } = await supabase.rpc('claim_member', {
+    p_trip_id: cleanText(tripId),
+    p_member_id: cleanText(memberId),
+  });
+
+  throwIfError(error, 'Could not claim member.');
+  return data ?? {};
+}
