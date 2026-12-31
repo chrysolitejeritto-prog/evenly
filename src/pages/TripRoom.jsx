@@ -27,6 +27,7 @@ import {
   lockTrip,
   deleteTrip,
 } from '../utils/storage.js';
+import { supabase } from '../utils/supabaseClient.js';
 import { formatPaise } from '../utils/format.js';
 import { downloadTripSummaryPdf } from '../utils/exportPdf.js';
 import AddExpenseForm from '../components/AddExpenseForm.jsx';
@@ -116,9 +117,47 @@ export default function TripRoom({ user, onSignIn }) {
     }
   }, [tripId, user]);
 
+  // Silent refresh (no loading spinner) so Realtime updates don't flash the UI
+  const refreshTripSilent = useCallback(async () => {
+    try {
+      const data = await getTrip(tripId);
+      if (data) {
+        setTrip(data);
+        if (data.status === 'locked' || data.locked_at || data.lockedAt) {
+          setActiveTab('settle');
+        }
+      }
+    } catch {
+      // Ignore background refresh blips
+    }
+  }, [tripId]);
+
   useEffect(() => {
     fetchTrip();
   }, [fetchTrip]);
+
+  // Listen for live DB changes in this trip room
+  useEffect(() => {
+    if (!tripId) return;
+
+    const channel = supabase
+      .channel(`trip-room-${tripId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'trips', filter: `id=eq.${tripId}` },
+        () => refreshTripSilent()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'member_links', filter: `trip_id=eq.${tripId}` },
+        () => refreshTripSilent()
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [tripId, refreshTripSilent]);
 
   const tripCreatorId = trip?.createdBy || trip?.created_by || '';
   const isHost = Boolean(user && (!tripCreatorId || user.id === tripCreatorId));
@@ -900,20 +939,7 @@ export default function TripRoom({ user, onSignIn }) {
                                       </button>
                                     )}
                                   </>
-                                ) : (
-                                  <span
-                                    title={isLocked ? 'Trip is locked' : 'Only the bill creator or room host can edit or delete this'}
-                                    style={{
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      color: 'var(--muted)',
-                                      padding: '0.4rem',
-                                      opacity: 0.6,
-                                    }}
-                                  >
-                                    <Lock size={13} />
-                                  </span>
-                                )}
+                                ) : null}
                               </div>
                             </div>
                           )}
@@ -923,223 +949,237 @@ export default function TripRoom({ user, onSignIn }) {
                   </AnimatePresence>
                 </ul>
 
-                {/* Pre-Lock Confirmation & Host Lock Action Bar */}
-                {!isLocked && user && (
-                  <div
-                    style={{
-                      marginTop: '1.25rem',
-                      paddingTop: '1.1rem',
-                      borderTop: '1px solid var(--border)',
-                      display: 'grid',
-                      gap: '0.75rem',
-                    }}
-                  >
-                    {/* Who has agreed so far */}
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', alignItems: 'center' }}>
-                      <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--muted)', marginRight: '0.2rem' }}>
-                        Approvals ({readyCount}/{totalMembers}):
-                      </span>
-                      {trip.members.map((m) => {
-                        const agreed = readyIds.has(m.id);
-                        return (
-                          <span
-                            key={m.id}
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '0.25rem',
-                              padding: '0.2rem 0.55rem',
-                              borderRadius: '999px',
-                              fontSize: '0.75rem',
-                              fontWeight: 600,
-                              background: agreed ? 'rgba(16, 185, 129, 0.14)' : 'rgba(26, 25, 24, 0.06)',
-                              color: agreed ? '#047857' : 'var(--muted)',
-                            }}
-                          >
-                            {agreed ? '✓' : '•'} {m.name}
-                          </span>
-                        );
-                      })}
-                    </div>
-
+                {/* Footer: Approvals + Ready to Settle + Host Lock & Settle */}
+                <div
+                  style={{
+                    marginTop: '1rem',
+                    paddingTop: '1rem',
+                    borderTop: '1px solid rgba(26, 25, 24, 0.08)',
+                    display: 'grid',
+                    gap: '0.85rem',
+                  }}
+                >
+                  {isLocked ? (
                     <div
                       style={{
                         display: 'flex',
-                        flexWrap: 'wrap',
-                        gap: '0.65rem',
-                        alignItems: 'center',
                         justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '0.6rem',
                       }}
                     >
                       <button
                         type="button"
-                        disabled={isReadyBusy}
-                        onClick={handleToggleReady}
+                        onClick={handleDownloadPdfAgain}
                         style={{
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '0.4rem',
-                          padding: '0.55rem 0.9rem',
-                          fontSize: '0.84rem',
+                          fontSize: '0.85rem',
                           fontWeight: 600,
-                          background: isUserReady ? 'rgba(16, 185, 129, 0.14)' : '#ffffff',
-                          color: isUserReady ? '#047857' : 'var(--text)',
-                          border: isUserReady
-                            ? '1px solid rgba(16, 185, 129, 0.45)'
-                            : '1px solid var(--border)',
                         }}
                       >
-                        <ShieldCheck size={15} />
-                        {isReadyBusy
-                          ? 'Saving...'
-                          : isUserReady
-                          ? 'Ready to Settle ✓'
-                          : 'I Agree / Ready to Settle'}
+                        <FileDown size={15} />
+                        Download Summary PDF
                       </button>
 
-                      {isHost && !confirmLock && (
-                        <motion.button
-                          type="button"
-                          disabled={!allMembersReady}
-                          whileHover={allMembersReady ? { y: -1.5 } : undefined}
-                          whileTap={allMembersReady ? { scale: 0.97 } : undefined}
-                          transition={SPRING}
-                          onClick={() => {
-                            if (!allMembersReady) return;
-                            setConfirmLock(true);
-                          }}
-                          title={
-                            allMembersReady
-                              ? 'Everyone agreed! Lock and open Settle Up.'
-                              : `Waiting for all ${totalMembers} members to agree (${readyCount}/${totalMembers})`
-                          }
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '0.45rem',
-                            background: allMembersReady ? 'var(--accent)' : 'rgba(26, 25, 24, 0.12)',
-                            color: allMembersReady ? '#ffffff' : 'var(--muted)',
-                            border: 'none',
-                            padding: '0.68rem 1.1rem',
-                            fontWeight: 700,
-                            cursor: allMembersReady ? 'pointer' : 'not-allowed',
-                            boxShadow: allMembersReady
-                              ? '0 8px 20px -6px rgba(15, 118, 110, 0.35)'
-                              : 'none',
-                          }}
-                        >
-                          <Lock size={15} />
-                          <span>
-                            {allMembersReady
-                              ? 'Lock & Settle'
-                              : `Waiting (${readyCount}/${totalMembers})`}
-                          </span>
-                          {allMembersReady && <ArrowRight size={15} />}
-                        </motion.button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('settle')}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.4rem',
+                          fontSize: '0.86rem',
+                          fontWeight: 700,
+                          background: 'var(--accent)',
+                          color: '#fff',
+                          border: 'none',
+                          padding: '0.5rem 1rem',
+                          borderRadius: '10px',
+                        }}
+                      >
+                        Go to Settle Up
+                        <ArrowRight size={15} />
+                      </button>
                     </div>
-
-                    {isHost && confirmLock && allMembersReady && (
+                  ) : (
+                    <>
+                      {/* Approvals pills */}
                       <div
                         style={{
                           display: 'flex',
-                          flexWrap: 'wrap',
-                          gap: '0.65rem',
                           alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '0.75rem 0.95rem',
-                          borderRadius: '12px',
-                          background: 'rgba(245, 158, 11, 0.1)',
-                          border: '1px solid rgba(245, 158, 11, 0.35)',
+                          gap: '0.45rem',
+                          flexWrap: 'wrap',
                           fontSize: '0.84rem',
                         }}
                       >
-                        <span style={{ fontWeight: 600, color: '#92400e' }}>
-                          All {totalMembers} members agreed! Lock permanently?
+                        <span style={{ color: 'var(--muted)', fontWeight: 600 }}>
+                          Approvals ({readyCount}/{totalMembers}):
                         </span>
-                        <div style={{ display: 'flex', gap: '0.5rem' }}>
+                        {trip.members.map((m) => {
+                          const ok = readyIds.has(m.id);
+                          return (
+                            <span
+                              key={m.id}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.28rem',
+                                padding: '0.24rem 0.65rem',
+                                borderRadius: '999px',
+                                fontSize: '0.78rem',
+                                fontWeight: 600,
+                                background: ok
+                                  ? 'rgba(15, 118, 110, 0.12)'
+                                  : 'rgba(26, 25, 24, 0.06)',
+                                color: ok ? 'var(--accent)' : 'var(--muted)',
+                              }}
+                            >
+                              {ok ? '✓' : '•'} {m.name}
+                            </span>
+                          );
+                        })}
+                      </div>
+
+                      {/* Ready toggle & Host Lock button */}
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: '0.6rem',
+                        }}
+                      >
+                        {user ? (
                           <button
                             type="button"
-                            disabled={isLocking}
-                            onClick={() => setConfirmLock(false)}
-                            style={{ fontSize: '0.82rem', padding: '0.4rem 0.75rem' }}
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isLocking}
-                            onClick={handleLockTrip}
+                            disabled={isReadyBusy}
+                            onClick={handleToggleReady}
                             style={{
-                              fontSize: '0.82rem',
-                              padding: '0.4rem 0.85rem',
-                              fontWeight: 700,
-                              background: '#0f766e',
-                              color: '#fff',
-                              border: 'none',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.4rem',
+                              fontSize: '0.85rem',
+                              fontWeight: 600,
+                              padding: '0.48rem 0.95rem',
+                              borderRadius: '10px',
+                              background: isUserReady ? 'rgba(15, 118, 110, 0.12)' : '#fff',
+                              color: isUserReady ? 'var(--accent)' : 'var(--text)',
+                              border: isUserReady
+                                ? '1px solid rgba(15, 118, 110, 0.35)'
+                                : '1px solid rgba(26, 25, 24, 0.14)',
                             }}
                           >
-                            {isLocking ? 'Locking...' : 'Confirm & Lock'}
+                            <ShieldCheck size={15} />
+                            {isUserReady
+                              ? 'Ready to Settle ✓'
+                              : 'I Agree / Ready to Settle'}
                           </button>
-                        </div>
+                        ) : (
+                          <span style={{ fontSize: '0.82rem', color: 'var(--muted)' }}>
+                            Sign in to mark ready
+                          </span>
+                        )}
+
+                        {isHost && !confirmLock && (
+                          <button
+                            type="button"
+                            disabled={!allMembersReady}
+                            onClick={() => setConfirmLock(true)}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.4rem',
+                              fontSize: '0.86rem',
+                              fontWeight: 700,
+                              padding: '0.5rem 1rem',
+                              borderRadius: '10px',
+                              border: 'none',
+                              background: allMembersReady
+                                ? 'var(--accent)'
+                                : 'rgba(26, 25, 24, 0.08)',
+                              color: allMembersReady ? '#fff' : 'var(--muted)',
+                              cursor: allMembersReady ? 'pointer' : 'not-allowed',
+                            }}
+                          >
+                            <Lock size={14} />
+                            {allMembersReady
+                              ? 'Lock & Settle →'
+                              : `Waiting (${readyCount}/${totalMembers})`}
+                          </button>
+                        )}
                       </div>
-                    )}
-                  </div>
-                )}
+
+                      {/* Host confirmation bar */}
+                      <AnimatePresence>
+                        {isHost && confirmLock && (
+                          <motion.div
+                            initial={{ opacity: 0, y: -4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -4 }}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              flexWrap: 'wrap',
+                              gap: '0.75rem',
+                              padding: '0.75rem 1rem',
+                              borderRadius: '12px',
+                              background: 'rgba(217, 119, 6, 0.09)',
+                              border: '1px solid rgba(217, 119, 6, 0.25)',
+                            }}
+                          >
+                            <span style={{ fontSize: '0.86rem', fontWeight: 600, color: '#92400e' }}>
+                              All {totalMembers} members agreed! Lock permanently?
+                            </span>
+                            <div style={{ display: 'flex', gap: '0.5rem' }}>
+                              <button
+                                type="button"
+                                disabled={isLocking}
+                                onClick={() => setConfirmLock(false)}
+                                style={{ fontSize: '0.82rem', padding: '0.4rem 0.8rem' }}
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isLocking}
+                                onClick={handleLockTrip}
+                                style={{
+                                  fontSize: '0.84rem',
+                                  fontWeight: 700,
+                                  padding: '0.42rem 0.95rem',
+                                  borderRadius: '9px',
+                                  border: 'none',
+                                  background: 'var(--accent)',
+                                  color: '#fff',
+                                }}
+                              >
+                                {isLocking ? 'Locking...' : 'Confirm & Lock'}
+                              </button>
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </>
+                  )}
+                </div>
               </>
             )}
           </section>
         </div>
       ) : (
-        <div style={{ display: 'grid', gap: '1rem' }}>
-          {/* Action bar above Settle Up (read-only notice instead of Edit button) */}
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: '0.65rem',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => setActiveTab('expenses')}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-                fontSize: '0.85rem',
-                fontWeight: 600,
-              }}
-            >
-              <Receipt size={15} />
-              Preview Expenses (Locked)
-            </button>
-
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.96 }}
-              transition={SPRING}
-              onClick={handleDownloadPdfAgain}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-                fontSize: '0.85rem',
-                fontWeight: 700,
-                background: 'var(--accent)',
-                color: '#ffffff',
-                border: 'none',
-              }}
-            >
-              <FileDown size={15} />
-              Download Summary PDF
-            </motion.button>
-          </div>
-
-          <SettleUpView trip={trip} user={user} onSignIn={onSignIn} />
-        </div>
+        <SettleUpView
+          trip={trip}
+          user={user}
+          isHost={isHost}
+          onTripUpdate={setTrip}
+          onDownloadPdf={handleDownloadPdfAgain}
+        />
       )}
     </main>
   );
