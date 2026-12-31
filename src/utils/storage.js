@@ -255,3 +255,59 @@ export async function claimMember(tripId, memberId) {
   throwIfError(error, 'Could not claim member.');
   return data ?? {};
 }
+
+/**
+ * Saves or updates a member's UPI ID for this trip so payers never have to re-type it.
+ * @param {string} tripId
+ * @param {string} memberId
+ * @param {string} upiId
+ * @returns {Promise<object>}
+ */
+export async function updateMemberUpi(tripId, memberId, upiId) {
+  const cleanUpi = cleanText(upiId);
+  if (!cleanUpi.includes('@') || cleanUpi.length < 5) {
+    throw new Error('Enter a valid UPI ID (must include @).');
+  }
+
+  const { data, error } = await supabase.rpc('update_member_upi', {
+    p_trip_id: cleanText(tripId),
+    p_member_id: cleanText(memberId),
+    p_upi_id: cleanUpi,
+  });
+
+  throwIfError(error, 'Could not save UPI ID.');
+  return data;
+}
+
+/**
+ * Marks whether a member has confirmed the expense list and is ready to settle.
+ * @param {string} tripId
+ * @param {string} memberId
+ * @param {boolean} isReady
+ * @returns {Promise<object>}
+ */
+export async function setMemberReady(tripId, memberId, isReady) {
+  const { data, error } = await supabase.rpc('set_member_ready', {
+    p_trip_id: cleanText(tripId),
+    p_member_id: cleanText(memberId),
+    p_is_ready: Boolean(isReady),
+  });
+
+  throwIfError(error, 'Could not update confirmation status.');
+    return data;
+}
+
+/**
+ * Permanently locks a trip (Host only) so expenses become read-only and UPI settlement opens.
+ * @param {string} tripId
+ * @returns {Promise<object>} updated trip
+ */
+export async function lockTrip(tripId) {
+  const { data, error } = await supabase.rpc('lock_trip', {
+    p_trip_id: cleanText(tripId),
+  });
+
+  throwIfError(error, 'Could not lock trip.');
+  return data;
+}
+

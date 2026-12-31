@@ -1,16 +1,28 @@
 import { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Plus, Lock } from 'lucide-react';
 import { parseToPaise } from '../utils/format.js';
 
-export default function AddExpenseForm({ members, onAdd }) {
+export default function AddExpenseForm({
+  members,
+  onAdd,
+  isHost = false,
+  currentUserId = '',
+}) {
+  const defaultPaidBy = isHost
+    ? (currentUserId || members[0]?.id || '')
+    : (currentUserId || members[0]?.id || '');
+
   const [title, setTitle] = useState('');
   const [amountInput, setAmountInput] = useState('');
-  const [paidBy, setPaidBy] = useState(members[0]?.id ?? '');
+  const [paidBy, setPaidBy] = useState(defaultPaidBy);
   const [participants, setParticipants] = useState(() =>
     members.map((m) => m.id)
   );
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const currentMember = members.find((m) => m.id === currentUserId);
+  const lockedPaidByName = currentMember?.name || 'You';
 
   function toggleParticipant(memberId) {
     setParticipants((prev) =>
@@ -43,12 +55,14 @@ export default function AddExpenseForm({ members, onAdd }) {
       return;
     }
 
+    const finalPaidBy = isHost ? paidBy : (currentUserId || paidBy);
+
     try {
       setSaving(true);
       await onAdd({
         title: cleanTitle,
         amountPaise,
-        paidBy,
+        paidBy: finalPaidBy,
         participants,
       });
       setTitle('');
@@ -129,18 +143,53 @@ export default function AddExpenseForm({ members, onAdd }) {
         >
           Paid by
         </label>
-        <select
-          id="exp-paid-by"
-          value={paidBy}
-          onChange={(e) => setPaidBy(e.target.value)}
-          style={{ width: '100%', padding: '0.55rem', fontSize: '0.95rem' }}
-        >
-          {members.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-        </select>
+        {isHost ? (
+          <select
+            id="exp-paid-by"
+            value={paidBy}
+            onChange={(e) => setPaidBy(e.target.value)}
+            style={{ width: '100%', padding: '0.55rem', fontSize: '0.95rem' }}
+          >
+            {members.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <div
+            id="exp-paid-by"
+            style={{
+              width: '100%',
+              padding: '0.55rem 0.65rem',
+              fontSize: '0.95rem',
+              borderRadius: '8px',
+              border: '1px solid #e5e7eb',
+              background: 'rgba(15, 118, 110, 0.05)',
+              color: '#374151',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.5rem',
+            }}
+          >
+            <span>
+              <strong>{lockedPaidByName}</strong> (You)
+            </span>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.25rem',
+                fontSize: '0.75rem',
+                color: '#6b7280',
+                fontWeight: 600,
+              }}
+            >
+              <Lock size={12} /> Host-only
+            </span>
+          </div>
+        )}
       </div>
 
       <fieldset style={{ border: 'none', padding: 0, margin: 0 }}>

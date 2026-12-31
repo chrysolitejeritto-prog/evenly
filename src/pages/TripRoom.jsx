@@ -15,8 +15,17 @@ import {
   CheckCircle2,
   ArrowRight,
   LogIn,
+  ShieldCheck,
 } from 'lucide-react';
-import { getTrip, joinTrip, addExpense, updateExpense, deleteExpense } from '../utils/storage.js';
+import {
+  getTrip,
+  joinTrip,
+  addExpense,
+  updateExpense,
+  deleteExpense,
+  setMemberReady,
+  lockTrip,
+} from '../utils/storage.js';
 import { formatPaise } from '../utils/format.js';
 import { downloadTripSummaryPdf } from '../utils/exportPdf.js';
 import AddExpenseForm from '../components/AddExpenseForm.jsx';
@@ -38,8 +47,11 @@ export default function TripRoom({ user, onSignIn }) {
   const [copiedLink, setCopiedLink] = useState(false);
   const [actionError, setActionError] = useState('');
 
-  // Submit / lock state
-  const [isSubmitted, setIsSubmitted] = useState(false);
+  // Lock & confirmation state
+  const [isReadyBusy, setIsReadyBusy] = useState(false);
+  const [isLocking, setIsLocking] = useState(false);
+  const [confirmLock, setConfirmLock] = useState(false);
+  const [readyIds, setReadyIds] = useState(() => new Set());
   const [pdfNotice, setPdfNotice] = useState('');
 
   // Inline edit state
@@ -70,8 +82,14 @@ export default function TripRoom({ user, onSignIn }) {
           avatarUrl: user.user_metadata?.avatar_url || '',
         });
         setTrip(joined);
+        if (joined?.status === 'locked' || joined?.locked_at || joined?.lockedAt) {
+          setActiveTab('settle');
+        }
       } else {
         setTrip(data);
+        if (data?.status === 'locked' || data?.locked_at || data?.lockedAt) {
+          setActiveTab('settle');
+        }
       }
     } catch {
       setLoadError("Couldn't load, try again.");
@@ -84,24 +102,36 @@ export default function TripRoom({ user, onSignIn }) {
     fetchTrip();
   }, [fetchTrip]);
 
+  const tripCreatorId = trip?.createdBy || trip?.created_by || '';
+  const isHost = Boolean(user && (!tripCreatorId || user.id === tripCreatorId));
+  const isLocked = Boolean(
+    trip?.status === 'locked' || trip?.locked_at || trip?.lockedAt
+  );
+  const isUserReady = Boolean(user && readyIds.has(user.id));
+
   function canModifyExpense(exp) {
-    // Allow legacy expenses/trips with no creator recorded
-    if (!exp.createdBy && !trip?.createdBy) return true;
+    if (isLocked) return false;
+    if (!exp.createdBy && !tripCreatorId) return true;
     if (!user) return false;
-    return user.id === exp.createdBy || user.id === trip?.createdBy;
+    return user.id === exp.createdBy || isHost;
   }
 
   async function handleAddExpense(expenseData) {
+    if (isLocked) {
+      setActionError('This trip is locked. Expenses can no longer be added.');
+      return;
+    }
     if (!user) {
       setActionError('Please sign in with Google to add expenses.');
       return;
     }
-    const updated = await addExpense(trip.id, expenseData);
+    const payload = isHost ? expenseData : { ...expenseData, paidBy: user.id };
+    const updated = await addExpense(trip.id, payload);
     setTrip(updated);
-    if (isSubmitted) setIsSubmitted(false);
   }
 
   function startEdit(exp) {
+    if (isLocked) return;
     setConfirmDeleteId(null);
     setActionError('');
     setEditingId(exp.id);
@@ -123,6 +153,7 @@ export default function TripRoom({ user, onSignIn }) {
   }
 
   async function handleSaveEdit(exp) {
+    if (isLocked) return;
     setActionError('');
     const title = editTitle.trim();
     const numAmount = Number(editAmount);
@@ -146,12 +177,11 @@ export default function TripRoom({ user, onSignIn }) {
       const updated = await updateExpense(trip.id, exp.id, {
         title,
         amountPaise,
-        paidBy: editPaidBy,
+        paidBy: isHost ? editPaidBy : exp.paidBy,
         participants: editParticipants,
       });
       setTrip(updated);
       setEditingId(null);
-      if (isSubmitted) setIsSubmitted(false);
     } catch (err) {
       setActionError(err.message || 'Could not update expense.');
     } finally {
@@ -160,38 +190,63 @@ export default function TripRoom({ user, onSignIn }) {
   }
 
   async function handleDeleteExpense(expenseId) {
+    if (isLocked) return;
     setActionError('');
     try {
       const updated = await deleteExpense(trip.id, expenseId);
       setTrip(updated);
       setConfirmDeleteId(null);
-      if (isSubmitted && updated.expenses.length === 0) {
-        setIsSubmitted(false);
-        setActiveTab('expenses');
-      }
     } catch (err) {
       setActionError(err.message || 'Could not delete expense.');
     }
   }
 
-  function handleSubmitAndGenerate() {
+  async function handleToggleReady() {
+    if (!user || !trip) return;
+    setActionError('');
+    setIsReadyBusy(true);
+    const nextReady = !isUserReady;
+    try {
+      await setMemberReady(trip.id, user.id, nextReady);
+      setReadyIds((prev) => {
+        const next = new Set(prev);
+        if (nextReady) next.add(user.id);
+        else next.delete(user.id);
+        return next;
+      });
+    } catch (err) {
+      setActionError(err.message || 'Could not update ready status.');
+    } finally {
+      setIsReadyBusy(false);
+    }
+  }
+
+  async function handleLockTrip() {
     if (!trip || trip.expenses.length === 0) {
-      setActionError('Add at least one expense before submitting.');
+      setActionError('Add at least one expense before locking.');
+      return;
+    }
+    if (!isHost) {
+      setActionError('Only the trip host can finalize and lock expenses.');
       return;
     }
 
     setActionError('');
-    setIsSubmitted(true);
-    setActiveTab('settle');
-    setPdfNotice('Submitted! Click "Download Summary PDF" whenever you want to save or share it.');
-    setTimeout(() => setPdfNotice(''), 4000);
-  }
-
-  function handleRevertToEdit() {
-    setIsSubmitted(false);
-    setActiveTab('expenses');
-    setPdfNotice('');
-    setActionError('');
+    setIsLocking(true);
+    try {
+      const updated = await lockTrip(trip.id);
+      setTrip(updated ?? { ...trip, status: 'locked', locked_at: new Date().toISOString() });
+      setConfirmLock(false);
+      setEditingId(null);
+      setConfirmDeleteId(null);
+      setActiveTab('settle');
+      setPdfNotice('Trip locked! Expenses are now read-only and Settle Up is live.');
+      setTimeout(() => setPdfNotice(''), 4500);
+    } catch (err) {
+      setActionError(err.message || 'Could not lock trip.');
+    } finally {
+      setIsLocking(false);
+    }
   }
 
   function handleDownloadPdfAgain() {
@@ -333,7 +388,7 @@ export default function TripRoom({ user, onSignIn }) {
         </div>
       </header>
 
-      {/* Animated Pill Tab Bar (Settle Up locked until submitted) */}
+      {/* Animated Pill Tab Bar */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
         <div
           style={{
@@ -381,8 +436,8 @@ export default function TripRoom({ user, onSignIn }) {
           <button
             type="button"
             onClick={() => {
-              if (!isSubmitted) {
-                setActionError('Submit your expenses below to unlock Settle Up.');
+              if (!isLocked) {
+                setActionError('Waiting for the host to lock expenses and open Settle Up.');
                 return;
               }
               setActionError('');
@@ -398,7 +453,7 @@ export default function TripRoom({ user, onSignIn }) {
               border: 'none',
               boxShadow: 'none',
               borderRadius: '10px',
-              opacity: isSubmitted ? 1 : 0.65,
+              opacity: isLocked ? 1 : 0.65,
               display: 'inline-flex',
               alignItems: 'center',
               gap: '0.35rem',
@@ -418,13 +473,13 @@ export default function TripRoom({ user, onSignIn }) {
               />
             )}
             <span style={{ position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-              {!isSubmitted && <Lock size={13} />}
+              {!isLocked && <Lock size={13} />}
               Settle Up
             </span>
           </button>
         </div>
 
-        {isSubmitted && (
+        {isLocked && (
           <span
             style={{
               display: 'inline-flex',
@@ -438,7 +493,7 @@ export default function TripRoom({ user, onSignIn }) {
               borderRadius: '999px',
             }}
           >
-            <CheckCircle2 size={14} /> Submitted
+            <Lock size={13} /> Locked &amp; Settling
           </span>
         )}
       </div>
@@ -482,11 +537,33 @@ export default function TripRoom({ user, onSignIn }) {
 
       {activeTab === 'expenses' ? (
         <div style={{ display: 'grid', gap: '1.25rem' }}>
-          {user ? (
+          {isLocked ? (
+            <section
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.65rem',
+                padding: '0.85rem 1rem',
+                borderRadius: '12px',
+                background: 'rgba(15, 118, 110, 0.07)',
+                border: '1px solid rgba(15, 118, 110, 0.2)',
+                color: 'var(--accent)',
+                fontSize: '0.86rem',
+                fontWeight: 600,
+              }}
+            >
+              <Lock size={16} style={{ flexShrink: 0 }} />
+              <span>
+                This trip is locked for settlement. Expenses are in read-only preview mode so balances never shift.
+              </span>
+            </section>
+          ) : user ? (
             <AddExpenseForm
-              key={`${trip.id}-${trip.members.length}`}
+              key={`${trip.id}-${trip.members.length}-${isHost ? 'host' : 'member'}`}
               members={trip.members}
               onAdd={handleAddExpense}
+              isHost={isHost}
+              currentUserId={user.id}
             />
           ) : (
             <section
@@ -501,7 +578,7 @@ export default function TripRoom({ user, onSignIn }) {
               <div>
                 <h3 style={{ margin: '0 0 0.2rem' }}>Sign in to add or manage bills</h3>
                 <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--muted)' }}>
-                  Only the person who added a bill (or the room creator) can edit or delete it.
+                  Only the person who added a bill (or the room host) can edit or delete it.
                 </p>
               </div>
               <button
@@ -566,8 +643,8 @@ export default function TripRoom({ user, onSignIn }) {
                 <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: '0.6rem' }}>
                   <AnimatePresence initial={false}>
                     {[...trip.expenses].reverse().map((exp) => {
-                      const isEditing = editingId === exp.id;
-                      const isConfirming = confirmDeleteId === exp.id;
+                      const isEditing = !isLocked && editingId === exp.id;
+                      const isConfirming = !isLocked && confirmDeleteId === exp.id;
                       const canModify = canModifyExpense(exp);
 
                       return (
@@ -600,16 +677,22 @@ export default function TripRoom({ user, onSignIn }) {
                                 />
                               </div>
 
-                              <select
-                                value={editPaidBy}
-                                onChange={(e) => setEditPaidBy(e.target.value)}
-                              >
-                                {trip.members.map((m) => (
-                                  <option key={m.id} value={m.id}>
-                                    Paid by {m.name}
-                                  </option>
-                                ))}
-                              </select>
+                              {isHost ? (
+                                <select
+                                  value={editPaidBy}
+                                  onChange={(e) => setEditPaidBy(e.target.value)}
+                                >
+                                  {trip.members.map((m) => (
+                                    <option key={m.id} value={m.id}>
+                                      Paid by {m.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <div style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
+                                  Paid by <strong style={{ color: 'var(--text)' }}>{memberById[exp.paidBy] ?? 'You'}</strong> (locked)
+                                </div>
+                              )}
 
                               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem', fontSize: '0.85rem' }}>
                                 {trip.members.map((m) => (
@@ -675,7 +758,7 @@ export default function TripRoom({ user, onSignIn }) {
                               </div>
 
                               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>
-                                <strong style={{ fontSize: '0.98rem', marginRight: '0.2rem' }}>
+                                <strong style={{ fontSize: '0.98rem', marginRight: '0.2rem', whiteSpace: 'nowrap' }}>
                                   {formatPaise(exp.amountPaise, trip.currency)}
                                 </strong>
 
@@ -733,7 +816,7 @@ export default function TripRoom({ user, onSignIn }) {
                                   </>
                                 ) : (
                                   <span
-                                    title="Only the bill creator or room creator can edit or delete this"
+                                    title={isLocked ? 'Trip is locked' : 'Only the bill creator or room host can edit or delete this'}
                                     style={{
                                       display: 'inline-flex',
                                       alignItems: 'center',
@@ -754,51 +837,132 @@ export default function TripRoom({ user, onSignIn }) {
                   </AnimatePresence>
                 </ul>
 
-                {/* Submit & Settle Up Action Bar */}
-                <div
-                  style={{
-                    marginTop: '1.25rem',
-                    paddingTop: '1.1rem',
-                    borderTop: '1px solid var(--border)',
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    gap: '0.75rem',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                  }}
-                >
-                  <div style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
-                    Done adding bills? Submit to unlock Settle Up &amp; download the summary PDF.
-                  </div>
-                  <motion.button
-                    type="button"
-                    whileHover={{ y: -1.5 }}
-                    whileTap={{ scale: 0.97 }}
-                    transition={SPRING}
-                    onClick={handleSubmitAndGenerate}
+                {/* Pre-Lock Confirmation & Host Lock Action Bar */}
+                {!isLocked && user && (
+                  <div
                     style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.45rem',
-                      background: 'var(--accent)',
-                      color: '#ffffff',
-                      border: 'none',
-                      padding: '0.72rem 1.15rem',
-                      fontWeight: 700,
-                      boxShadow: '0 8px 20px -6px rgba(15, 118, 110, 0.35)',
+                      marginTop: '1.25rem',
+                      paddingTop: '1.1rem',
+                      borderTop: '1px solid var(--border)',
+                      display: 'grid',
+                      gap: '0.75rem',
                     }}
                   >
-                    <span>Submit &amp; Settle Up</span>
-                    <ArrowRight size={16} />
-                  </motion.button>
-                </div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: '0.65rem',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        disabled={isReadyBusy}
+                        onClick={handleToggleReady}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.4rem',
+                          padding: '0.55rem 0.9rem',
+                          fontSize: '0.84rem',
+                          fontWeight: 600,
+                          background: isUserReady ? 'rgba(16, 185, 129, 0.14)' : '#ffffff',
+                          color: isUserReady ? '#047857' : 'var(--text)',
+                          border: isUserReady
+                            ? '1px solid rgba(16, 185, 129, 0.45)'
+                            : '1px solid var(--border)',
+                        }}
+                      >
+                        <ShieldCheck size={15} />
+                        {isReadyBusy
+                          ? 'Saving...'
+                          : isUserReady
+                          ? 'Ready to Settle ✓'
+                          : 'I Agree / Ready to Settle'}
+                      </button>
+
+                      {isHost && !confirmLock && (
+                        <motion.button
+                          type="button"
+                          whileHover={{ y: -1.5 }}
+                          whileTap={{ scale: 0.97 }}
+                          transition={SPRING}
+                          onClick={() => setConfirmLock(true)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.45rem',
+                            background: 'var(--accent)',
+                            color: '#ffffff',
+                            border: 'none',
+                            padding: '0.68rem 1.1rem',
+                            fontWeight: 700,
+                            boxShadow: '0 8px 20px -6px rgba(15, 118, 110, 0.35)',
+                          }}
+                        >
+                          <Lock size={15} />
+                          <span>Lock &amp; Settle</span>
+                          <ArrowRight size={15} />
+                        </motion.button>
+                      )}
+                    </div>
+
+                    {isHost && confirmLock && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: '0.65rem',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          padding: '0.75rem 0.95rem',
+                          borderRadius: '12px',
+                          background: 'rgba(245, 158, 11, 0.1)',
+                          border: '1px solid rgba(245, 158, 11, 0.35)',
+                          fontSize: '0.84rem',
+                        }}
+                      >
+                        <span style={{ fontWeight: 600, color: '#92400e' }}>
+                          Lock permanently? Nobody can add or edit bills after this.
+                        </span>
+                        <div style={{ display: 'flex', gap: '0.5rem' }}>
+                          <button
+                            type="button"
+                            disabled={isLocking}
+                            onClick={() => setConfirmLock(false)}
+                            style={{ fontSize: '0.82rem', padding: '0.4rem 0.75rem' }}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isLocking}
+                            onClick={handleLockTrip}
+                            style={{
+                              fontSize: '0.82rem',
+                              padding: '0.4rem 0.85rem',
+                              fontWeight: 700,
+                              background: '#0f766e',
+                              color: '#fff',
+                              border: 'none',
+                            }}
+                          >
+                            {isLocking ? 'Locking...' : 'Confirm & Lock'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </>
             )}
           </section>
         </div>
       ) : (
         <div style={{ display: 'grid', gap: '1rem' }}>
-          {/* Action bar above Settle Up */}
+          {/* Action bar above Settle Up (read-only notice instead of Edit button) */}
           <div
             style={{
               display: 'flex',
@@ -810,7 +974,7 @@ export default function TripRoom({ user, onSignIn }) {
           >
             <button
               type="button"
-              onClick={handleRevertToEdit}
+              onClick={() => setActiveTab('expenses')}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -819,8 +983,8 @@ export default function TripRoom({ user, onSignIn }) {
                 fontWeight: 600,
               }}
             >
-              <ArrowLeft size={15} />
-              Edit / Add More Expenses
+              <Receipt size={15} />
+              Preview Expenses (Locked)
             </button>
 
             <motion.button
