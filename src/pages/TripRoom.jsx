@@ -71,6 +71,18 @@ export default function TripRoom({ user, onSignIn }) {
   // Two-tap delete confirm state
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
 
+  // Sync member approvals from Supabase whenever trip updates
+  useEffect(() => {
+    if (trip?.readyMembers && typeof trip.readyMembers === 'object') {
+      const next = new Set(
+        Object.entries(trip.readyMembers)
+          .filter(([, isReady]) => Boolean(isReady))
+          .map(([memberId]) => memberId)
+      );
+      setReadyIds(next);
+    }
+  }, [trip?.readyMembers]);
+
   const fetchTrip = useCallback(async () => {
     setLoading(true);
     setLoadError('');
@@ -114,6 +126,12 @@ export default function TripRoom({ user, onSignIn }) {
     trip?.status === 'locked' || trip?.locked_at || trip?.lockedAt
   );
   const isUserReady = Boolean(user && readyIds.has(user.id));
+
+  const readyCount = trip
+    ? trip.members.filter((m) => readyIds.has(m.id)).length
+    : 0;
+  const totalMembers = trip?.members.length ?? 0;
+  const allMembersReady = totalMembers > 0 && readyCount === totalMembers;
 
   function canModifyExpense(exp) {
     if (isLocked) return false;
@@ -234,6 +252,10 @@ export default function TripRoom({ user, onSignIn }) {
     }
     if (!isHost) {
       setActionError('Only the trip host can finalize and lock expenses.');
+      return;
+    }
+    if (!allMembersReady) {
+      setActionError(`Waiting for all members to agree (${readyCount}/${totalMembers} ready).`);
       return;
     }
 
@@ -912,6 +934,34 @@ export default function TripRoom({ user, onSignIn }) {
                       gap: '0.75rem',
                     }}
                   >
+                    {/* Who has agreed so far */}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', alignItems: 'center' }}>
+                      <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--muted)', marginRight: '0.2rem' }}>
+                        Approvals ({readyCount}/{totalMembers}):
+                      </span>
+                      {trip.members.map((m) => {
+                        const agreed = readyIds.has(m.id);
+                        return (
+                          <span
+                            key={m.id}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.25rem',
+                              padding: '0.2rem 0.55rem',
+                              borderRadius: '999px',
+                              fontSize: '0.75rem',
+                              fontWeight: 600,
+                              background: agreed ? 'rgba(16, 185, 129, 0.14)' : 'rgba(26, 25, 24, 0.06)',
+                              color: agreed ? '#047857' : 'var(--muted)',
+                            }}
+                          >
+                            {agreed ? '✓' : '•'} {m.name}
+                          </span>
+                        );
+                      })}
+                    </div>
+
                     <div
                       style={{
                         display: 'flex',
@@ -950,30 +1000,46 @@ export default function TripRoom({ user, onSignIn }) {
                       {isHost && !confirmLock && (
                         <motion.button
                           type="button"
-                          whileHover={{ y: -1.5 }}
-                          whileTap={{ scale: 0.97 }}
+                          disabled={!allMembersReady}
+                          whileHover={allMembersReady ? { y: -1.5 } : undefined}
+                          whileTap={allMembersReady ? { scale: 0.97 } : undefined}
                           transition={SPRING}
-                          onClick={() => setConfirmLock(true)}
+                          onClick={() => {
+                            if (!allMembersReady) return;
+                            setConfirmLock(true);
+                          }}
+                          title={
+                            allMembersReady
+                              ? 'Everyone agreed! Lock and open Settle Up.'
+                              : `Waiting for all ${totalMembers} members to agree (${readyCount}/${totalMembers})`
+                          }
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: '0.45rem',
-                            background: 'var(--accent)',
-                            color: '#ffffff',
+                            background: allMembersReady ? 'var(--accent)' : 'rgba(26, 25, 24, 0.12)',
+                            color: allMembersReady ? '#ffffff' : 'var(--muted)',
                             border: 'none',
                             padding: '0.68rem 1.1rem',
                             fontWeight: 700,
-                            boxShadow: '0 8px 20px -6px rgba(15, 118, 110, 0.35)',
+                            cursor: allMembersReady ? 'pointer' : 'not-allowed',
+                            boxShadow: allMembersReady
+                              ? '0 8px 20px -6px rgba(15, 118, 110, 0.35)'
+                              : 'none',
                           }}
                         >
                           <Lock size={15} />
-                          <span>Lock &amp; Settle</span>
-                          <ArrowRight size={15} />
+                          <span>
+                            {allMembersReady
+                              ? 'Lock & Settle'
+                              : `Waiting (${readyCount}/${totalMembers})`}
+                          </span>
+                          {allMembersReady && <ArrowRight size={15} />}
                         </motion.button>
                       )}
                     </div>
 
-                    {isHost && confirmLock && (
+                    {isHost && confirmLock && allMembersReady && (
                       <div
                         style={{
                           display: 'flex',
@@ -989,7 +1055,7 @@ export default function TripRoom({ user, onSignIn }) {
                         }}
                       >
                         <span style={{ fontWeight: 600, color: '#92400e' }}>
-                          Lock permanently? Nobody can add or edit bills after this.
+                          All {totalMembers} members agreed! Lock permanently?
                         </span>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
                           <button
