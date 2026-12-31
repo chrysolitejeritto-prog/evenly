@@ -32,15 +32,17 @@ import {
 } from '../utils/storage.js';
 
 function buildUpiUrl({ upiId, payeeName, amountPaise, note }) {
-  const amount = (amountPaise / 100).toFixed(2);
-  const params = new URLSearchParams({
-    pa: upiId.trim(),
-    pn: payeeName,
-    am: amount,
-    cu: 'INR',
-    tn: note,
-  });
-  return `upi://pay?${params.toString()}`;
+  const pa = encodeURIComponent((upiId || '').trim());
+  const cleanName = (payeeName || 'Friend').replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+  const pn = encodeURIComponent(cleanName || 'Friend');
+  const am = (amountPaise / 100).toFixed(2); // always 2 decimals, e.g. "2.50"
+  const cleanNote = (note || 'Evenly settlement')
+    .replace(/[^a-zA-Z0-9 ]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const tn = encodeURIComponent(cleanNote || 'Evenly settlement');
+
+  return `upi://pay?pa=${pa}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
 }
 
 function getTransferKey(t) {
@@ -53,6 +55,7 @@ export default function SettleUpView({ trip, user, onSignIn }) {
   const [markingKey, setMarkingKey] = useState(null);
   const [utrInput, setUtrInput] = useState('');
   const [copiedSummary, setCopiedSummary] = useState(false);
+  const [copiedUpiKey, setCopiedUpiKey] = useState(null);
 
   // Own global permanent UPI ID
   const [globalMyUpi, setGlobalMyUpi] = useState('');
@@ -244,6 +247,16 @@ export default function SettleUpView({ trip, user, onSignIn }) {
       await navigator.clipboard.writeText(buildSummaryText());
       setCopiedSummary(true);
       setTimeout(() => setCopiedSummary(false), 2000);
+    } catch {
+      // Ignore clipboard failure silently
+    }
+  }
+
+  async function handleCopyUpi(upiId, tKey) {
+    try {
+      await navigator.clipboard.writeText(upiId);
+      setCopiedUpiKey(tKey);
+      setTimeout(() => setCopiedUpiKey(null), 2000);
     } catch {
       // Ignore clipboard failure silently
     }
@@ -731,7 +744,6 @@ export default function SettleUpView({ trip, user, onSignIn }) {
             const isUpiOpen = expandedUpiKey === tKey && status === 'unpaid' && isPayer;
             const isMarkingOpen = markingKey === tKey && status === 'unpaid' && isPayer;
             const upiId = upiByMember[t.to] ?? '';
-            const isSavedUpi = Boolean(trip?.upiMap?.[t.to]);
             const isValidUpi = upiId.includes('@') && upiId.trim().length >= 5;
 
             const upiHref = isValidUpi
@@ -739,7 +751,7 @@ export default function SettleUpView({ trip, user, onSignIn }) {
                   upiId,
                   payeeName: toName,
                   amountPaise: t.amountPaise,
-                  note: `${trip.name} - Evenly`,
+                  note: `${trip.name} Evenly`,
                 })
               : null;
 
@@ -892,6 +904,7 @@ export default function SettleUpView({ trip, user, onSignIn }) {
                   </div>
                 </div>
 
+                {/* Mark Paid Confirmation Panel */}
                 {isMarkingOpen && (
                   <div
                     style={{
@@ -925,19 +938,100 @@ export default function SettleUpView({ trip, user, onSignIn }) {
                         onClick={() => handleMarkPaid(tKey)}
                         style={{
                           fontSize: '0.8rem',
-                          padding: '0.35rem 0.8rem',
                           fontWeight: 700,
+                          padding: '0.35rem 0.85rem',
                           background: 'var(--accent)',
                           color: '#fff',
                           border: 'none',
+                          borderRadius: '8px',
                         }}
                       >
-                        {isBusy ? 'Saving...' : 'Submit as Paid'}
+                        {isBusy ? 'Saving...' : 'Confirm Paid'}
                       </button>
                     </div>
                   </div>
                 )}
 
+                {/* Expanded UPI Payment + QR Panel */}
+                {isUpiOpen && (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gap: '0.8rem',
+                      paddingTop: '0.75rem',
+                      borderTop: '1px dashed var(--border)',
+                    }}
+                  >
+                    {!isValidUpi ? (
+                      <p style={{ margin: 0, fontSize: '0.83rem', color: 'var(--muted)' }}>
+                        {toName} hasn&apos;t added a UPI ID yet. Ask them to save it in their Profile or above.
+                      </p>
+                    ) : (
+                      <>
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: '0.6rem',
+                            padding: '0.9rem',
+                            borderRadius: '12px',
+                            background: '#ffffff',
+                            border: '1px solid var(--border)',
+                          }}
+                        >
+                          <QRCodeSVG value={upiHref} size={156} level="M" includeMargin />
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+                            <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text)' }}>
+                              {upiId}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyUpi(upiId, tKey)}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.25rem',
+                                padding: '0.22rem 0.55rem',
+                                fontSize: '0.74rem',
+                                fontWeight: 600,
+                              }}
+                            >
+                              {copiedUpiKey === tKey ? <Check size={12} /> : <Copy size={12} />}
+                              {copiedUpiKey === tKey ? 'Copied' : 'Copy'}
+                            </button>
+                          </div>
+                        </div>
+
+                        <a
+                          href={upiHref}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: '0.4rem',
+                            padding: '0.6rem 1rem',
+                            borderRadius: '10px',
+                            background: 'var(--accent)',
+                            color: '#fff',
+                            textDecoration: 'none',
+                            fontSize: '0.88rem',
+                            fontWeight: 700,
+                          }}
+                        >
+                          <IndianRupee size={15} />
+                          Pay {formatPaise(t.amountPaise, trip.currency)} in UPI App
+                        </a>
+
+                        <p style={{ margin: 0, fontSize: '0.76rem', color: 'var(--muted)', textAlign: 'center' }}>
+                          If your UPI app shows a bank error for small amounts, scan the QR or copy the UPI ID above.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* Pending Actions (Receiver confirms / Payer can undo) */}
                 {status === 'pending' && (
                   <div
                     style={{
@@ -945,42 +1039,16 @@ export default function SettleUpView({ trip, user, onSignIn }) {
                       justifyContent: 'space-between',
                       alignItems: 'center',
                       flexWrap: 'wrap',
-                      gap: '0.6rem',
-                      paddingTop: '0.65rem',
+                      gap: '0.5rem',
+                      paddingTop: '0.55rem',
                       borderTop: '1px dashed var(--border)',
-                      fontSize: '0.82rem',
                     }}
                   >
-                    <div style={{ color: 'var(--muted)' }}>
-                      {isReceiver
-                        ? `Did you receive ${formatPaise(t.amountPaise, trip.currency)} from ${fromName}?`
-                        : `Waiting for ${toName} to confirm.`}
-                      {record?.utr && (
-                        <span>
-                          {' '}
-                          · UTR: <strong style={{ color: 'var(--text)' }}>{record.utr}</strong>
-                        </span>
-                      )}
-                    </div>
-
-                    {isReceiver ? (
-                      <div style={{ display: 'flex', gap: '0.45rem' }}>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleResetStatus(tKey)}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '0.25rem',
-                            padding: '0.3rem 0.6rem',
-                            fontSize: '0.78rem',
-                            color: 'var(--danger)',
-                          }}
-                        >
-                          <XCircle size={13} />
-                          Not Received
-                        </button>
+                    <span style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
+                      {record?.utr ? `UTR: ${record.utr}` : 'No UTR entered'}
+                    </span>
+                    <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                      {isReceiver && (
                         <button
                           type="button"
                           disabled={isBusy}
@@ -988,140 +1056,39 @@ export default function SettleUpView({ trip, user, onSignIn }) {
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
-                            gap: '0.25rem',
-                            padding: '0.3rem 0.65rem',
-                            fontSize: '0.78rem',
+                            gap: '0.3rem',
+                            padding: '0.35rem 0.75rem',
+                            fontSize: '0.8rem',
                             fontWeight: 700,
                             background: '#10b981',
-                            color: '#022c22',
+                            color: '#fff',
                             border: 'none',
+                            borderRadius: '8px',
                           }}
                         >
                           <CheckCircle2 size={13} />
-                          {isBusy ? 'Confirming...' : 'Confirm Received'}
+                          Confirm Received
                         </button>
-                      </div>
-                    ) : isPayer ? (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleResetStatus(tKey)}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.25rem',
-                          background: 'transparent',
-                          border: 'none',
-                          boxShadow: 'none',
-                          padding: '0.15rem 0.35rem',
-                          fontSize: '0.74rem',
-                          color: 'var(--muted)',
-                        }}
-                      >
-                        <RotateCcw size={12} />
-                        Undo
-                      </button>
-                    ) : null}
-                  </div>
-                )}
-
-                {status === 'confirmed' && (
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      fontSize: '0.76rem',
-                      color: 'var(--muted)',
-                    }}
-                  >
-                    <span>{record?.utr ? `Verified · UTR: ${record.utr}` : 'Confirmed received'}</span>
-                    {isReceiver && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleResetStatus(tKey)}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.25rem',
-                          background: 'transparent',
-                          border: 'none',
-                          boxShadow: 'none',
-                          padding: '0.15rem 0.35rem',
-                          fontSize: '0.74rem',
-                          color: 'var(--muted)',
-                        }}
-                      >
-                        <RotateCcw size={12} />
-                        Reopen
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {isUpiOpen && (
-                  <div
-                    style={{
-                      display: 'grid',
-                      gap: '0.75rem',
-                      paddingTop: '0.75rem',
-                      borderTop: '1px dashed var(--border)',
-                    }}
-                  >
-                    {isSavedUpi ? (
-                      <div style={{ fontSize: '0.82rem', color: 'var(--muted)' }}>
-                        Paying <strong style={{ color: 'var(--text)' }}>{toName}</strong> at saved UPI:{' '}
-                        <strong style={{ color: 'var(--accent)' }}>{upiId}</strong>
-                      </div>
-                    ) : (
-                      <label style={{ display: 'grid', gap: '0.3rem', fontSize: '0.82rem', color: 'var(--muted)' }}>
-                        {toName} hasn&apos;t saved a UPI ID yet — enter it once to generate the payment link:
-                        <input
-                          type="text"
-                          placeholder="e.g. name@okaxis"
-                          value={upiId}
-                          onChange={(e) =>
-                            setUpiByMember((prev) => ({ ...prev, [t.to]: e.target.value }))
-                          }
-                        />
-                      </label>
-                    )}
-
-                    {isValidUpi && (
-                      <div
-                        style={{
-                          display: 'flex',
-                          flexDirection: 'column',
-                          alignItems: 'center',
-                          gap: '0.75rem',
-                          padding: '0.85rem',
-                          borderRadius: '12px',
-                          background: 'rgba(15, 118, 110, 0.04)',
-                          border: '1px solid rgba(15, 118, 110, 0.14)',
-                        }}
-                      >
-                        <QRCodeSVG value={upiHref} size={148} includeMargin />
-                        <a
-                          href={upiHref}
+                      )}
+                      {(isPayer || isReceiver) && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleResetStatus(tKey)}
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
-                            gap: '0.4rem',
-                            padding: '0.55rem 1.1rem',
-                            borderRadius: '10px',
-                            background: 'var(--accent)',
-                            color: '#fff',
-                            textDecoration: 'none',
-                            fontSize: '0.86rem',
-                            fontWeight: 700,
+                            gap: '0.3rem',
+                            padding: '0.35rem 0.65rem',
+                            fontSize: '0.78rem',
+                            color: 'var(--danger)',
                           }}
                         >
-                          <IndianRupee size={15} />
-                          Pay {formatPaise(t.amountPaise, trip.currency)} in UPI App
-                        </a>
-                      </div>
-                    )}
+                          {isReceiver ? <XCircle size={13} /> : <RotateCcw size={13} />}
+                          {isReceiver ? 'Reject' : 'Undo'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
               </li>
