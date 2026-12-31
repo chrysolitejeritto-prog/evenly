@@ -15,6 +15,7 @@ import {
   Lock,
   FileDown,
   Share2,
+  Pencil,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { computeBalances, simplifyTransfers } from '../utils/settle.js';
@@ -26,6 +27,7 @@ import {
   deleteSettlement,
   getMemberLinks,
   claimMember,
+  updateMemberUpi,
 } from '../utils/storage.js';
 
 function buildUpiUrl({ upiId, payeeName, amountPaise, note }) {
@@ -45,11 +47,17 @@ function getTransferKey(t) {
 }
 
 export default function SettleUpView({ trip, user, onSignIn }) {
-  const [upiByMember, setUpiByMember] = useState({});
+  const [upiByMember, setUpiByMember] = useState(() => trip?.upiMap ?? {});
   const [expandedUpiKey, setExpandedUpiKey] = useState(null);
   const [markingKey, setMarkingKey] = useState(null);
   const [utrInput, setUtrInput] = useState('');
   const [copiedSummary, setCopiedSummary] = useState(false);
+
+  // Own UPI ID editor
+  const [myUpiInput, setMyUpiInput] = useState('');
+  const [editingMyUpi, setEditingMyUpi] = useState(false);
+  const [savingMyUpi, setSavingMyUpi] = useState(false);
+  const [upiNotice, setUpiNotice] = useState('');
 
   // Synced from Supabase
   const [settlements, setSettlements] = useState({});
@@ -58,6 +66,13 @@ export default function SettleUpView({ trip, user, onSignIn }) {
   const [claimingId, setClaimingId] = useState(null);
   const [busyKey, setBusyKey] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
+
+  // Keep saved UPI map in sync whenever trip refreshes
+  useEffect(() => {
+    if (trip?.upiMap) {
+      setUpiByMember((prev) => ({ ...prev, ...trip.upiMap }));
+    }
+  }, [trip?.upiMap]);
 
   const loadAll = useCallback(async () => {
     setLoadingData(true);
@@ -86,6 +101,8 @@ export default function SettleUpView({ trip, user, onSignIn }) {
     const match = Object.entries(memberLinks).find(([, uid]) => uid === user.id);
     return match ? match[0] : '';
   }, [memberLinks, user]);
+
+  const mySavedUpi = activeMemberId ? (upiByMember[activeMemberId] ?? '') : '';
 
   const memberById = useMemo(
     () => Object.fromEntries(trip.members.map((m) => [m.id, m.name])),
@@ -118,6 +135,28 @@ export default function SettleUpView({ trip, user, onSignIn }) {
       setErrorMsg(err.message || 'Could not claim that member.');
     } finally {
       setClaimingId(null);
+    }
+  }
+
+  async function handleSaveMyUpi(e) {
+    e.preventDefault();
+    if (!activeMemberId) return;
+    setErrorMsg('');
+    setSavingMyUpi(true);
+    try {
+      const updatedMap = await updateMemberUpi(trip.id, activeMemberId, myUpiInput);
+      if (updatedMap && typeof updatedMap === 'object') {
+        setUpiByMember((prev) => ({ ...prev, ...updatedMap }));
+      } else {
+        setUpiByMember((prev) => ({ ...prev, [activeMemberId]: myUpiInput.trim() }));
+      }
+      setEditingMyUpi(false);
+      setUpiNotice('UPI ID saved! Payers will now see it prefilled.');
+      setTimeout(() => setUpiNotice(''), 3000);
+    } catch (err) {
+      setErrorMsg(err.message || 'Could not save UPI ID.');
+    } finally {
+      setSavingMyUpi(false);
     }
   }
 
@@ -249,6 +288,22 @@ export default function SettleUpView({ trip, user, onSignIn }) {
         </p>
       )}
 
+      {upiNotice && (
+        <p
+          style={{
+            margin: 0,
+            padding: '0.65rem 0.9rem',
+            borderRadius: '10px',
+            background: 'rgba(16, 185, 129, 0.12)',
+            color: '#047857',
+            fontSize: '0.85rem',
+            fontWeight: 600,
+          }}
+        >
+          {upiNotice}
+        </p>
+      )}
+
       {/* Locked Google-Verified Identity Banner */}
       {!user ? (
         <div
@@ -288,40 +343,135 @@ export default function SettleUpView({ trip, user, onSignIn }) {
           </button>
         </div>
       ) : activeMemberId ? (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '0.5rem',
-            padding: '0.7rem 1rem',
-            borderRadius: '12px',
-            background: 'rgba(15, 118, 110, 0.08)',
-            border: '1px solid rgba(15, 118, 110, 0.22)',
-            fontSize: '0.86rem',
-            fontWeight: 700,
-            color: 'var(--accent)',
-          }}
-        >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', minWidth: 0 }}>
-            <UserCheck size={16} style={{ flexShrink: 0 }} />
-            <span style={{ overflowWrap: 'anywhere' }}>
-              Verified as {memberById[activeMemberId]}
-            </span>
-          </span>
-          <span
-            title="Locked to your Google account"
+        <div style={{ display: 'grid', gap: '0.6rem' }}>
+          <div
             style={{
-              display: 'inline-flex',
+              display: 'flex',
               alignItems: 'center',
-              gap: '0.25rem',
-              fontSize: '0.76rem',
-              opacity: 0.8,
-              flexShrink: 0,
+              justifyContent: 'space-between',
+              gap: '0.5rem',
+              padding: '0.7rem 1rem',
+              borderRadius: '12px',
+              background: 'rgba(15, 118, 110, 0.08)',
+              border: '1px solid rgba(15, 118, 110, 0.22)',
+              fontSize: '0.86rem',
+              fontWeight: 700,
+              color: 'var(--accent)',
             }}
           >
-            <Lock size={12} /> Locked
-          </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', minWidth: 0 }}>
+              <UserCheck size={16} style={{ flexShrink: 0 }} />
+              <span style={{ overflowWrap: 'anywhere' }}>
+                Verified as {memberById[activeMemberId]}
+              </span>
+            </span>
+            <span
+              title="Locked to your Google account"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.25rem',
+                fontSize: '0.76rem',
+                opacity: 0.8,
+                flexShrink: 0,
+              }}
+            >
+              <Lock size={12} /> Locked
+            </span>
+          </div>
+
+          {/* One-Time Saved UPI ID Card */}
+          {trip.currency === 'INR' && (
+            <div
+              style={{
+                padding: '0.75rem 1rem',
+                borderRadius: '12px',
+                border: '1px solid var(--border)',
+                background: '#ffffff',
+                display: 'grid',
+                gap: '0.5rem',
+              }}
+            >
+              {!mySavedUpi || editingMyUpi ? (
+                <form
+                  onSubmit={handleSaveMyUpi}
+                  style={{ display: 'grid', gap: '0.5rem' }}
+                >
+                  <label style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text)' }}>
+                    {mySavedUpi ? 'Update your UPI ID' : 'Save your UPI ID once (for receiving payments)'}
+                  </label>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <input
+                      type="text"
+                      placeholder="e.g. yourname@okaxis"
+                      value={myUpiInput}
+                      onChange={(e) => setMyUpiInput(e.target.value)}
+                      required
+                      style={{ flex: '1 1 180px', padding: '0.45rem 0.65rem', fontSize: '0.85rem' }}
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingMyUpi}
+                      style={{
+                        padding: '0.45rem 0.9rem',
+                        fontSize: '0.82rem',
+                        fontWeight: 700,
+                        background: 'var(--accent)',
+                        color: '#fff',
+                        border: 'none',
+                        borderRadius: '8px',
+                      }}
+                    >
+                      {savingMyUpi ? 'Saving...' : 'Save UPI ID'}
+                    </button>
+                    {editingMyUpi && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingMyUpi(false)}
+                        style={{ padding: '0.45rem 0.75rem', fontSize: '0.82rem' }}
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                </form>
+              ) : (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem',
+                    fontSize: '0.84rem',
+                  }}
+                >
+                  <span style={{ color: 'var(--muted)', minWidth: 0, overflowWrap: 'anywhere' }}>
+                    Your UPI ID:{' '}
+                    <strong style={{ color: 'var(--text)' }}>{mySavedUpi}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMyUpiInput(mySavedUpi);
+                      setEditingMyUpi(true);
+                    }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.25rem',
+                      padding: '0.28rem 0.6rem',
+                      fontSize: '0.76rem',
+                      fontWeight: 600,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Pencil size={12} />
+                    Edit
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         <div
@@ -569,6 +719,7 @@ export default function SettleUpView({ trip, user, onSignIn }) {
             const isUpiOpen = expandedUpiKey === tKey && status === 'unpaid' && isPayer;
             const isMarkingOpen = markingKey === tKey && status === 'unpaid' && isPayer;
             const upiId = upiByMember[t.to] ?? '';
+            const isSavedUpi = Boolean(trip?.upiMap?.[t.to]);
             const isValidUpi = upiId.includes('@') && upiId.trim().length >= 5;
 
             const upiHref = isValidUpi
@@ -902,78 +1053,62 @@ export default function SettleUpView({ trip, user, onSignIn }) {
                     style={{
                       display: 'grid',
                       gap: '0.75rem',
-                      paddingTop: '0.65rem',
+                      paddingTop: '0.75rem',
                       borderTop: '1px dashed var(--border)',
                     }}
                   >
-                    <label style={{ display: 'grid', gap: '0.3rem', fontSize: '0.82rem', color: 'var(--muted)' }}>
-                      Enter {toName}&apos;s UPI ID (e.g., name@okaxis)
-                      <input
-                        type="text"
-                        name={`upi_id_${tKey}`}
-                        autoComplete="off"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        data-lpignore="true"
-                        placeholder="username@upi"
-                        value={upiId}
-                        onChange={(e) =>
-                          setUpiByMember((prev) => ({ ...prev, [t.to]: e.target.value }))
-                        }
-                      />
-                    </label>
+                    {isSavedUpi ? (
+                      <div style={{ fontSize: '0.82rem', color: 'var(--muted)' }}>
+                        Paying <strong style={{ color: 'var(--text)' }}>{toName}</strong> at saved UPI:{' '}
+                        <strong style={{ color: 'var(--accent)' }}>{upiId}</strong>
+                      </div>
+                    ) : (
+                      <label style={{ display: 'grid', gap: '0.3rem', fontSize: '0.82rem', color: 'var(--muted)' }}>
+                        {toName} hasn&apos;t saved a UPI ID yet — enter it once to generate the payment link:
+                        <input
+                          type="text"
+                          placeholder="e.g. name@okaxis"
+                          value={upiId}
+                          onChange={(e) =>
+                            setUpiByMember((prev) => ({ ...prev, [t.to]: e.target.value }))
+                          }
+                        />
+                      </label>
+                    )}
 
-                    {upiHref ? (
+                    {isValidUpi && (
                       <div
                         style={{
-                          display: 'grid',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
                           gap: '0.75rem',
-                          justifyItems: 'center',
-                          paddingTop: '0.25rem',
+                          padding: '0.85rem',
+                          borderRadius: '12px',
+                          background: 'rgba(15, 118, 110, 0.04)',
+                          border: '1px solid rgba(15, 118, 110, 0.14)',
                         }}
                       >
-                        <div
-                          style={{
-                            background: '#ffffff',
-                            padding: '0.75rem',
-                            borderRadius: '12px',
-                            display: 'inline-flex',
-                            boxShadow: '0 4px 16px rgba(0, 0, 0, 0.25)',
-                          }}
-                        >
-                          <QRCodeSVG value={upiHref} size={156} level="M" />
-                        </div>
-
-                        <span style={{ fontSize: '0.78rem', color: 'var(--muted)', textAlign: 'center' }}>
-                          Scan with any UPI app on your phone (GPay, PhonePe, Paytm, FamApp)
-                        </span>
-
+                        <QRCodeSVG value={upiHref} size={148} includeMargin />
                         <a
                           href={upiHref}
                           style={{
-                            width: '100%',
                             display: 'inline-flex',
-                            justifyContent: 'center',
                             alignItems: 'center',
-                            gap: '0.35rem',
-                            padding: '0.6rem 0.9rem',
-                            borderRadius: '8px',
-                            background: 'linear-gradient(135deg, #10b981 0%, #06b6d4 100%)',
-                            color: '#022c22',
-                            fontWeight: 700,
-                            fontSize: '0.88rem',
+                            gap: '0.4rem',
+                            padding: '0.55rem 1.1rem',
+                            borderRadius: '10px',
+                            background: 'var(--accent)',
+                            color: '#fff',
                             textDecoration: 'none',
+                            fontSize: '0.86rem',
+                            fontWeight: 700,
                           }}
                         >
                           <IndianRupee size={15} />
-                          Open UPI App ({formatPaise(t.amountPaise, trip.currency)})
+                          Pay {formatPaise(t.amountPaise, trip.currency)} in UPI App
                         </a>
                       </div>
-                    ) : (
-                      <span style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
-                        Type a valid UPI ID (must include @) to generate the QR code and pay link.
-                      </span>
                     )}
                   </div>
                 )}
