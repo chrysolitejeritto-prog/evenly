@@ -13,10 +13,13 @@ import {
   UserCheck,
   LogIn,
   Lock,
+  FileDown,
+  Share2,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { computeBalances, simplifyTransfers } from '../utils/settle.js';
 import { formatPaise } from '../utils/format.js';
+import { downloadTripSummaryPdf } from '../utils/exportPdf.js';
 import {
   getSettlements,
   upsertSettlement,
@@ -95,6 +98,11 @@ export default function SettleUpView({ trip, user, onSignIn }) {
     return { balances: computed, transfers: simplified };
   }, [trip.members, trip.expenses]);
 
+  const totalSpendPaise = useMemo(
+    () => trip.expenses.reduce((sum, e) => sum + e.amountPaise, 0),
+    [trip.expenses]
+  );
+
   const confirmedCount = transfers.filter(
     (t) => settlements[getTransferKey(t)]?.status === 'confirmed'
   ).length;
@@ -155,14 +163,21 @@ export default function SettleUpView({ trip, user, onSignIn }) {
     }
   }
 
-  async function handleCopySummary() {
+  function handleDownloadLivePdf() {
+    downloadTripSummaryPdf({ ...trip, settlements });
+  }
+
+  function buildSummaryText() {
     const lines = [
-      `${trip.name} — Settlement Summary`,
+      `${trip.name} — ${allClosed ? 'Final Settled Record' : 'Settlement Summary'}`,
+      `Total Spend: ${formatPaise(totalSpendPaise, trip.currency)} (${trip.expenses.length} bill${
+        trip.expenses.length === 1 ? '' : 's'
+      })`,
       ...transfers.map((t) => {
         const status = settlements[getTransferKey(t)]?.status;
         const badge =
           status === 'confirmed'
-            ? ' [PAID]'
+            ? ' [PAID & CLOSED]'
             : status === 'pending'
             ? ' [PENDING]'
             : '';
@@ -172,13 +187,22 @@ export default function SettleUpView({ trip, user, onSignIn }) {
         )}${badge}`;
       }),
     ];
+    return lines.join('\n');
+  }
+
+  async function handleCopySummary() {
     try {
-      await navigator.clipboard.writeText(lines.join('\n'));
+      await navigator.clipboard.writeText(buildSummaryText());
       setCopiedSummary(true);
       setTimeout(() => setCopiedSummary(false), 2000);
     } catch {
       // Ignore clipboard failure silently
     }
+  }
+
+  function handleShareWhatsApp() {
+    const text = encodeURIComponent(buildSummaryText());
+    window.open(`https://wa.me/?text=${text}`, '_blank', 'noopener,noreferrer');
   }
 
   if (trip.expenses.length === 0) {
@@ -279,13 +303,22 @@ export default function SettleUpView({ trip, user, onSignIn }) {
             color: 'var(--accent)',
           }}
         >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-            <UserCheck size={16} />
-            Verified as {memberById[activeMemberId]}
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', minWidth: 0 }}>
+            <UserCheck size={16} style={{ flexShrink: 0 }} />
+            <span style={{ overflowWrap: 'anywhere' }}>
+              Verified as {memberById[activeMemberId]}
+            </span>
           </span>
           <span
             title="Locked to your Google account"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.76rem', opacity: 0.8 }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.25rem',
+              fontSize: '0.76rem',
+              opacity: 0.8,
+              flexShrink: 0,
+            }}
           >
             <Lock size={12} /> Locked
           </span>
@@ -332,29 +365,104 @@ export default function SettleUpView({ trip, user, onSignIn }) {
         </div>
       )}
 
-      {/* All Closed Banner */}
+      {/* Rich Trip Closure Card */}
       {allClosed && (
         <div
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.65rem',
-            padding: '0.85rem 1rem',
-            borderRadius: '12px',
-            background: 'rgba(16, 185, 129, 0.12)',
+            display: 'grid',
+            gap: '0.85rem',
+            padding: '1rem 1.1rem',
+            borderRadius: '14px',
+            background: 'rgba(16, 185, 129, 0.1)',
             border: '1px solid rgba(16, 185, 129, 0.35)',
             color: '#065f46',
           }}
         >
-          <ShieldCheck size={22} color="#10b981" />
-          <div>
-            <strong style={{ display: 'block', fontSize: '0.95rem' }}>
-              All Settled &amp; Closed!
-            </strong>
-            <span style={{ fontSize: '0.82rem', opacity: 0.85 }}>
-              All {transfers.length} transfer{transfers.length === 1 ? '' : 's'} have been
-              confirmed received.
-            </span>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.65rem' }}>
+            <ShieldCheck size={24} color="#10b981" style={{ flexShrink: 0, marginTop: '0.1rem' }} />
+            <div>
+              <strong style={{ display: 'block', fontSize: '1rem' }}>
+                All Settled &amp; Closed!
+              </strong>
+              <span style={{ fontSize: '0.83rem', opacity: 0.9 }}>
+                All {transfers.length} transfer{transfers.length === 1 ? ' has' : 's have'} been
+                confirmed received.
+              </span>
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+              gap: '0.5rem',
+              padding: '0.65rem 0.75rem',
+              borderRadius: '10px',
+              background: 'rgba(255, 255, 255, 0.65)',
+              textAlign: 'center',
+            }}
+          >
+            <div>
+              <div style={{ fontSize: '0.7rem', opacity: 0.75, fontWeight: 600 }}>TOTAL SPEND</div>
+              <div style={{ fontSize: '0.88rem', fontWeight: 800, whiteSpace: 'nowrap' }}>
+                {formatPaise(totalSpendPaise, trip.currency)}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: '0.7rem', opacity: 0.75, fontWeight: 600 }}>BILLS</div>
+              <div style={{ fontSize: '0.88rem', fontWeight: 800 }}>{trip.expenses.length}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: '0.7rem', opacity: 0.75, fontWeight: 600 }}>TRANSFERS</div>
+              <div style={{ fontSize: '0.88rem', fontWeight: 800 }}>
+                {confirmedCount}/{transfers.length}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <button
+              type="button"
+              onClick={handleDownloadLivePdf}
+              style={{
+                flex: '1 1 160px',
+                display: 'inline-flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+                gap: '0.4rem',
+                padding: '0.55rem 0.85rem',
+                borderRadius: '9px',
+                fontSize: '0.83rem',
+                fontWeight: 700,
+                background: '#0f766e',
+                color: '#fff',
+                border: 'none',
+              }}
+            >
+              <FileDown size={15} />
+              Download Final PDF
+            </button>
+            <button
+              type="button"
+              onClick={handleShareWhatsApp}
+              style={{
+                flex: '1 1 140px',
+                display: 'inline-flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+                gap: '0.4rem',
+                padding: '0.55rem 0.85rem',
+                borderRadius: '9px',
+                fontSize: '0.83rem',
+                fontWeight: 700,
+                background: '#ffffff',
+                color: '#065f46',
+                border: '1px solid rgba(16, 185, 129, 0.45)',
+              }}
+            >
+              <Share2 size={14} />
+              Share Closure
+            </button>
           </div>
         </div>
       )}
@@ -376,17 +484,22 @@ export default function SettleUpView({ trip, user, onSignIn }) {
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
+                  gap: '0.75rem',
                 }}
               >
-                <span style={{ fontWeight: isMe ? 700 : 500 }}>
+                <span style={{ fontWeight: isMe ? 700 : 500, minWidth: 0, overflowWrap: 'anywhere' }}>
                   {m.name}{' '}
                   {isMe && (
-                    <span style={{ fontSize: '0.75rem', color: 'var(--accent)' }}>(You)</span>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--accent)', whiteSpace: 'nowrap' }}>
+                      (You)
+                    </span>
                   )}
                 </span>
                 <strong
                   style={{
-                    color: isPositive ? '#34d399' : isNegative ? '#f87171' : 'var(--muted)',
+                    color: isPositive ? '#10b981' : isNegative ? '#ef4444' : 'var(--muted)',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
                   }}
                 >
                   {isPositive ? '+' : ''}
@@ -412,7 +525,14 @@ export default function SettleUpView({ trip, user, onSignIn }) {
           <h3 style={{ margin: 0 }}>
             Transfers ({confirmedCount}/{transfers.length} closed)
             {loadingData && (
-              <span style={{ marginLeft: '0.5rem', fontSize: '0.78rem', color: 'var(--muted)', fontWeight: 400 }}>
+              <span
+                style={{
+                  marginLeft: '0.5rem',
+                  fontSize: '0.78rem',
+                  color: 'var(--muted)',
+                  fontWeight: 400,
+                }}
+              >
                 Syncing...
               </span>
             )}
@@ -466,53 +586,81 @@ export default function SettleUpView({ trip, user, onSignIn }) {
                 style={{
                   padding: '0.85rem 1rem',
                   display: 'grid',
-                  gap: '0.7rem',
-                  opacity: status === 'confirmed' ? 0.75 : 1,
+                  gap: '0.65rem',
+                  opacity: status === 'confirmed' ? 0.8 : 1,
                 }}
               >
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: '0.75rem',
-                    flexWrap: 'wrap',
-                  }}
-                >
+                <div style={{ display: 'grid', gap: '0.45rem' }}>
                   <div
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      gap: '0.45rem',
+                      flexWrap: 'wrap',
+                      gap: '0.4rem',
                       fontWeight: 600,
                       textDecoration: status === 'confirmed' ? 'line-through' : 'none',
                     }}
                   >
-                    <span>{fromName}</span>
-                    <ArrowRight size={15} color={status === 'confirmed' ? '#9ca3af' : '#34d399'} />
-                    <span>{toName}</span>
+                    <span style={{ overflowWrap: 'anywhere' }}>{fromName}</span>
+                    <ArrowRight
+                      size={15}
+                      color={status === 'confirmed' ? '#9ca3af' : '#10b981'}
+                      style={{ flexShrink: 0 }}
+                    />
+                    <span style={{ overflowWrap: 'anywhere' }}>{toName}</span>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.5rem',
+                      flexWrap: 'wrap',
+                    }}
+                  >
                     <strong
                       style={{
-                        color: status === 'confirmed' ? 'var(--muted)' : '#34d399',
+                        color: status === 'confirmed' ? 'var(--muted)' : '#10b981',
                         fontSize: '1rem',
+                        whiteSpace: 'nowrap',
                         textDecoration: status === 'confirmed' ? 'line-through' : 'none',
                       }}
                     >
                       {formatPaise(t.amountPaise, trip.currency)}
                     </strong>
 
-                    {status === 'unpaid' && isPayer && (
-                      <>
-                        {trip.currency === 'INR' && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                      {status === 'unpaid' && isPayer && (
+                        <>
+                          {trip.currency === 'INR' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setMarkingKey(null);
+                                setExpandedUpiKey(isUpiOpen ? null : tKey);
+                              }}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.3rem',
+                                padding: '0.35rem 0.65rem',
+                                fontSize: '0.8rem',
+                                fontWeight: 600,
+                              }}
+                            >
+                              <Smartphone size={13} />
+                              {isUpiOpen ? 'Hide' : 'Pay UPI'}
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={isBusy}
                             onClick={() => {
-                              setMarkingKey(null);
-                              setExpandedUpiKey(isUpiOpen ? null : tKey);
+                              setExpandedUpiKey(null);
+                              setUtrInput('');
+                              setMarkingKey(isMarkingOpen ? null : tKey);
                             }}
                             style={{
                               display: 'inline-flex',
@@ -521,81 +669,63 @@ export default function SettleUpView({ trip, user, onSignIn }) {
                               padding: '0.35rem 0.65rem',
                               fontSize: '0.8rem',
                               fontWeight: 600,
+                              background: 'var(--accent)',
+                              color: '#fff',
+                              border: 'none',
                             }}
                           >
-                            <Smartphone size={13} />
-                            {isUpiOpen ? 'Hide' : 'Pay UPI'}
+                            <Check size={13} />
+                            I&apos;ve Paid
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => {
-                            setExpandedUpiKey(null);
-                            setUtrInput('');
-                            setMarkingKey(isMarkingOpen ? null : tKey);
-                          }}
+                        </>
+                      )}
+
+                      {status === 'unpaid' && !isPayer && (
+                        <span style={{ fontSize: '0.76rem', color: 'var(--muted)', fontWeight: 500 }}>
+                          {isReceiver ? `Waiting for ${fromName} to pay` : 'Unpaid'}
+                        </span>
+                      )}
+
+                      {status === 'pending' && (
+                        <span
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: '0.3rem',
-                            padding: '0.35rem 0.65rem',
-                            fontSize: '0.8rem',
-                            fontWeight: 600,
-                            background: 'var(--accent)',
-                            color: '#fff',
-                            border: 'none',
+                            padding: '0.25rem 0.6rem',
+                            borderRadius: '999px',
+                            fontSize: '0.76rem',
+                            fontWeight: 700,
+                            background: 'rgba(245, 158, 11, 0.14)',
+                            color: '#b45309',
+                            whiteSpace: 'nowrap',
                           }}
                         >
-                          <Check size={13} />
-                          I&apos;ve Paid
-                        </button>
-                      </>
-                    )}
+                          <Clock size={12} />
+                          Pending Confirmation
+                        </span>
+                      )}
 
-                    {status === 'unpaid' && !isPayer && (
-                      <span style={{ fontSize: '0.76rem', color: 'var(--muted)', fontWeight: 500 }}>
-                        {isReceiver ? `Waiting for ${fromName} to pay` : 'Unpaid'}
-                      </span>
-                    )}
-
-                    {status === 'pending' && (
-                      <span
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.3rem',
-                          padding: '0.25rem 0.6rem',
-                          borderRadius: '999px',
-                          fontSize: '0.76rem',
-                          fontWeight: 700,
-                          background: 'rgba(245, 158, 11, 0.14)',
-                          color: '#b45309',
-                        }}
-                      >
-                        <Clock size={12} />
-                        Pending Confirmation
-                      </span>
-                    )}
-
-                    {status === 'confirmed' && (
-                      <span
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.3rem',
-                          padding: '0.25rem 0.6rem',
-                          borderRadius: '999px',
-                          fontSize: '0.76rem',
-                          fontWeight: 700,
-                          background: 'rgba(16, 185, 129, 0.14)',
-                          color: '#047857',
-                        }}
-                      >
-                        <CheckCircle2 size={12} />
-                        Paid &amp; Closed
-                      </span>
-                    )}
+                      {status === 'confirmed' && (
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.3rem',
+                            padding: '0.25rem 0.6rem',
+                            borderRadius: '999px',
+                            fontSize: '0.76rem',
+                            fontWeight: 700,
+                            background: 'rgba(16, 185, 129, 0.14)',
+                            color: '#047857',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          <CheckCircle2 size={12} />
+                          Paid &amp; Closed
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
