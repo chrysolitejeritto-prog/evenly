@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowRight,
@@ -9,11 +9,30 @@ import {
   Users,
   GitCompareArrows,
   Clock,
+  Lock,
+  ChevronRight,
+  RotateCcw,
+  Crown,
+  Calendar,
 } from 'lucide-react';
-import { createTrip } from '../utils/storage.js';
+import { createTrip, getMyTrips } from '../utils/storage.js';
+import { formatPaise } from '../utils/format.js';
 
 const SPRING = { type: 'spring', stiffness: 380, damping: 28 };
 const EASE = [0.22, 1, 0.36, 1];
+
+function formatTripDate(isoString) {
+  if (!isoString) return '';
+  try {
+    return new Date(isoString).toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return '';
+  }
+}
 
 export default function Home({ user }) {
   const navigate = useNavigate();
@@ -21,6 +40,48 @@ export default function Home({ user }) {
   const [tripName, setTripName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  // Trip history state
+  const [trips, setTrips] = useState([]);
+  const [tripsLoading, setTripsLoading] = useState(false);
+  const [tripsError, setTripsError] = useState('');
+  const [filterTab, setFilterTab] = useState('all'); // 'all' | 'open' | 'locked'
+
+  const loadTrips = useCallback(async () => {
+    if (!user?.id) {
+      setTrips([]);
+      return;
+    }
+    setTripsLoading(true);
+    setTripsError('');
+    try {
+      const data = await getMyTrips();
+      setTrips(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setTripsError(err.message || 'Could not load your trips.');
+    } finally {
+      setTripsLoading(false);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    loadTrips();
+  }, [loadTrips]);
+
+  const openCount = useMemo(
+    () => trips.filter((t) => t.status !== 'locked').length,
+    [trips]
+  );
+  const lockedCount = useMemo(
+    () => trips.filter((t) => t.status === 'locked').length,
+    [trips]
+  );
+
+  const filteredTrips = useMemo(() => {
+    if (filterTab === 'open') return trips.filter((t) => t.status !== 'locked');
+    if (filterTab === 'locked') return trips.filter((t) => t.status === 'locked');
+    return trips;
+  }, [trips, filterTab]);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -77,7 +138,20 @@ export default function Home({ user }) {
           </div>
 
           <nav style={styles.navLinks}>
-            <button type="button" onClick={() => scrollToSection('how-it-works')} style={styles.navLinkBtn}>
+            {user && (
+              <button
+                type="button"
+                onClick={() => scrollToSection('your-trips')}
+                style={styles.navLinkBtn}
+              >
+                Your trips
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => scrollToSection('how-it-works')}
+              style={styles.navLinkBtn}
+            >
               How it works
             </button>
             <motion.button
@@ -225,6 +299,160 @@ export default function Home({ user }) {
         </div>
       </section>
 
+      {/* Your Trips History Dashboard (Signed-in users only) */}
+      {user && (
+        <section id="your-trips" style={styles.historySection}>
+          <div style={styles.historyHeader}>
+            <div>
+              <h2 style={styles.historyTitle}>Your trips</h2>
+              <p style={styles.historySub}>
+                Jump back into active rooms or review settled expenses anytime.
+              </p>
+            </div>
+
+            {trips.length > 0 && (
+              <div style={styles.filterBar}>
+                {[
+                  { id: 'all', label: `All (${trips.length})` },
+                  { id: 'open', label: `Active (${openCount})` },
+                  { id: 'locked', label: `Settled (${lockedCount})` },
+                ].map((tab) => {
+                  const active = filterTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setFilterTab(tab.id)}
+                      style={{
+                        ...styles.filterBtn,
+                        color: active ? '#1a1918' : '#78716c',
+                        fontWeight: active ? 700 : 600,
+                      }}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="home-trip-filter-pill"
+                          transition={SPRING}
+                          style={styles.filterPillBg}
+                        />
+                      )}
+                      <span style={{ position: 'relative', zIndex: 1 }}>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {tripsLoading ? (
+            <div style={styles.tripGrid}>
+              {[1, 2, 3].map((n) => (
+                <div key={n} style={styles.skeletonCard}>
+                  <div style={{ ...styles.skeletonLine, width: '55%', height: '16px' }} />
+                  <div style={{ ...styles.skeletonLine, width: '40%', height: '12px' }} />
+                  <div style={{ ...styles.skeletonLine, width: '75%', height: '12px', marginTop: '0.4rem' }} />
+                </div>
+              ))}
+            </div>
+          ) : tripsError ? (
+            <div style={styles.historyMessageCard}>
+              <p style={{ margin: 0, color: '#dc2626', fontSize: '0.88rem', fontWeight: 500 }}>
+                {tripsError}
+              </p>
+              <button type="button" onClick={loadTrips} style={styles.retryBtn}>
+                <RotateCcw size={14} /> Try again
+              </button>
+            </div>
+          ) : filteredTrips.length === 0 ? (
+            <div style={styles.historyMessageCard}>
+              <p style={{ margin: 0, fontWeight: 600, color: '#1a1918' }}>
+                {trips.length === 0
+                  ? 'No trips yet'
+                  : `No ${filterTab === 'open' ? 'active' : 'settled'} trips`}
+              </p>
+              <p style={{ margin: '0.2rem 0 0', fontSize: '0.86rem', color: '#78716c' }}>
+                {trips.length === 0
+                  ? 'Create your first trip room above to see it saved here.'
+                  : 'Switch tabs above to view your other trips.'}
+              </p>
+            </div>
+          ) : (
+            <div style={styles.tripGrid}>
+              <AnimatePresence mode="popLayout">
+                {filteredTrips.map((trip, i) => {
+                  const isLocked = trip.status === 'locked';
+                  const memberLabel = trip.memberCount === 1 ? 'member' : 'members';
+
+                  return (
+                    <motion.div
+                      key={trip.id}
+                      layout
+                      initial={{ opacity: 0, y: 14 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.96 }}
+                      whileHover={{ y: -3 }}
+                      transition={{ delay: Math.min(i * 0.04, 0.2), ...SPRING }}
+                    >
+                      <Link to={`/t/${trip.id}`} style={styles.tripCard}>
+                        <div style={styles.tripCardTop}>
+                          <div style={{ minWidth: 0 }}>
+                            <h3 style={styles.tripName}>{trip.name}</h3>
+                            <div style={styles.tripMetaRow}>
+                              <span style={styles.tripDate}>
+                                <Calendar size={12} />
+                                {formatTripDate(trip.createdAt)}
+                              </span>
+                              {trip.isHost && (
+                                <span style={styles.hostBadge}>
+                                  <Crown size={11} /> Host
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <span
+                            style={{
+                              ...styles.statusBadge,
+                              background: isLocked
+                                ? 'rgba(26, 25, 24, 0.07)'
+                                : 'rgba(15, 118, 110, 0.1)',
+                              color: isLocked ? '#57534e' : '#0f766e',
+                            }}
+                          >
+                            {isLocked ? (
+                              <>
+                                <Lock size={11} /> Locked
+                              </>
+                            ) : (
+                              <>
+                                <span style={styles.openDot} /> Open
+                              </>
+                            )}
+                          </span>
+                        </div>
+
+                        <div style={styles.tripCardBottom}>
+                          <div style={styles.tripStats}>
+                            <span style={styles.tripAmount}>
+                              {formatPaise(trip.totalPaise || 0, trip.currency || 'INR')}
+                            </span>
+                            <span style={styles.tripDot}>·</span>
+                            <span style={styles.tripMembers}>
+                              {trip.memberCount ?? 1} {memberLabel}
+                            </span>
+                          </div>
+                          <ChevronRight size={17} color="#a8a29e" />
+                        </div>
+                      </Link>
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* 3-Step Bento Grid */}
       <section id="how-it-works" style={styles.stepsSection}>
         <div style={styles.bentoGrid}>
@@ -357,7 +585,7 @@ const styles = {
     maxWidth: '1080px',
     width: '100%',
     margin: '0 auto',
-    padding: '3.5rem 1.5rem 4rem',
+    padding: '3.5rem 1.5rem 3.25rem',
     background: 'transparent',
     border: 'none',
     boxShadow: 'none',
@@ -539,6 +767,196 @@ const styles = {
     fontSize: '0.76rem',
     color: '#78716c',
   },
+
+  /* Your Trips History Dashboard */
+  historySection: {
+    maxWidth: '1080px',
+    width: '100%',
+    margin: '0 auto',
+    padding: '0.5rem 1.5rem 3rem',
+  },
+  historyHeader: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'flex-end',
+    flexWrap: 'wrap',
+    gap: '1rem',
+    marginBottom: '1.15rem',
+  },
+  historyTitle: {
+    margin: 0,
+    fontSize: '1.45rem',
+    fontWeight: 800,
+    letterSpacing: '-0.025em',
+    color: '#1a1918',
+  },
+  historySub: {
+    margin: '0.2rem 0 0',
+    fontSize: '0.88rem',
+    color: '#78716c',
+  },
+  filterBar: {
+    display: 'inline-flex',
+    padding: '4px',
+    borderRadius: '12px',
+    background: 'rgba(26, 25, 24, 0.06)',
+    gap: '4px',
+  },
+  filterBtn: {
+    position: 'relative',
+    padding: '0.42rem 0.85rem',
+    fontSize: '0.82rem',
+    background: 'transparent',
+    border: 'none',
+    boxShadow: 'none',
+    borderRadius: '9px',
+    cursor: 'pointer',
+  },
+  filterPillBg: {
+    position: 'absolute',
+    inset: 0,
+    borderRadius: '9px',
+    background: '#ffffff',
+    boxShadow: '0 2px 6px rgba(26, 25, 24, 0.08)',
+  },
+  tripGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))',
+    gap: '1rem',
+  },
+  tripCard: {
+    display: 'flex',
+    flexDirection: 'column',
+    justifyContent: 'space-between',
+    gap: '1.1rem',
+    padding: '1.25rem',
+    borderRadius: '18px',
+    background: '#ffffff',
+    border: '1px solid rgba(26, 25, 24, 0.09)',
+    boxShadow: '0 8px 24px -16px rgba(26, 25, 24, 0.14)',
+    textDecoration: 'none',
+    color: 'inherit',
+  },
+  tripCardTop: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: '0.75rem',
+  },
+  tripName: {
+    margin: 0,
+    fontSize: '1.08rem',
+    fontWeight: 700,
+    color: '#1a1918',
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+  },
+  tripMetaRow: {
+    display: 'flex',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: '0.45rem',
+    marginTop: '0.3rem',
+  },
+  tripDate: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '0.28rem',
+    fontSize: '0.78rem',
+    color: '#78716c',
+  },
+  hostBadge: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '0.22rem',
+    padding: '0.14rem 0.45rem',
+    borderRadius: '999px',
+    fontSize: '0.7rem',
+    fontWeight: 700,
+    color: '#92400e',
+    background: 'rgba(217, 119, 6, 0.12)',
+  },
+  statusBadge: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '0.3rem',
+    padding: '0.24rem 0.6rem',
+    borderRadius: '999px',
+    fontSize: '0.74rem',
+    fontWeight: 700,
+    flexShrink: 0,
+  },
+  openDot: {
+    width: '6px',
+    height: '6px',
+    borderRadius: '50%',
+    background: '#10b981',
+  },
+  tripCardBottom: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: '0.85rem',
+    borderTop: '1px solid rgba(26, 25, 24, 0.06)',
+  },
+  tripStats: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.45rem',
+    fontSize: '0.86rem',
+  },
+  tripAmount: {
+    fontWeight: 800,
+    color: '#1a1918',
+    fontVariantNumeric: 'tabular-nums',
+  },
+  tripDot: {
+    color: '#d6d3d1',
+  },
+  tripMembers: {
+    color: '#57534e',
+    fontWeight: 500,
+  },
+  historyMessageCard: {
+    padding: '1.5rem',
+    borderRadius: '18px',
+    background: '#ffffff',
+    border: '1px solid rgba(26, 25, 24, 0.08)',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '0.6rem',
+    textAlign: 'center',
+  },
+  retryBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '0.35rem',
+    fontSize: '0.82rem',
+    fontWeight: 600,
+    padding: '0.45rem 0.85rem',
+    borderRadius: '10px',
+    border: '1px solid rgba(26, 25, 24, 0.14)',
+    background: '#faf9f6',
+    color: '#1a1918',
+    cursor: 'pointer',
+  },
+  skeletonCard: {
+    padding: '1.25rem',
+    borderRadius: '18px',
+    background: '#ffffff',
+    border: '1px solid rgba(26, 25, 24, 0.07)',
+    display: 'grid',
+    gap: '0.55rem',
+  },
+  skeletonLine: {
+    borderRadius: '6px',
+    background: 'rgba(26, 25, 24, 0.06)',
+  },
+
+  /* 3-Step Bento Grid */
   stepsSection: {
     maxWidth: '1080px',
     width: '100%',

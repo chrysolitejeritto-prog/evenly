@@ -354,3 +354,24 @@ export async function deleteTrip(tripId) {
   throwIfError(error, 'Could not delete trip.');
   return Boolean(data);
 }
+
+/**
+ * Fetches a lightweight summary list of all trips the signed-in user created or joined,
+ * ordered newest first.
+ * @returns {Promise<Array<{
+ *   id: string,
+ *   name: string,
+ *   status: 'open' | 'locked',
+ *   currency: string,
+ *   createdAt: string,
+ *   lockedAt: string | null,
+ *   memberCount: number,
+ *   totalPaise: number,
+ *   isHost: boolean
+ * }>>}
+ */
+export async function getMyTrips() {
+  const { data, error } = await supabase.rpc('get_my_trips');
+  throwIfError(error, 'Could not load your trips.');
+  return Array.isArray(data) ? data : [];
+}
