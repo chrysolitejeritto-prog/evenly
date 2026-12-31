@@ -12,28 +12,27 @@ function throwIfError(error, fallback) {
 }
 
 /**
- * Creates a new trip with a nanoid(12) ID and stable member IDs.
- * @param {{ name: string, currency?: string, memberNames: string[] }} input
+ * Creates a new trip room with just the trip name and the signed-in creator.
+ * Anyone else who opens the link auto-joins via joinTrip().
+ * @param {{ name: string, currency?: string, creator?: { id: string, name: string, avatarUrl?: string } }} input
  * @returns {Promise<object>} created trip
  */
-export async function createTrip({ name, currency = 'INR', memberNames }) {
+export async function createTrip({ name, currency = 'INR', creator }) {
   const cleanName = cleanText(name);
   if (!cleanName) {
     throw new Error('Trip name is required.');
   }
 
-  const names = (Array.isArray(memberNames) ? memberNames : [])
-    .map(cleanText)
-    .filter(Boolean);
+  const creatorName = cleanText(creator?.name) || 'Creator';
+  const creatorId = cleanText(creator?.id) || nanoid(8);
 
-  if (names.length < 2) {
-    throw new Error('Add at least 2 members to create a trip.');
-  }
-  if (new Set(names.map((n) => n.toLowerCase())).size !== names.length) {
-    throw new Error('Member names must be unique.');
-  }
-
-  const members = names.map((n) => ({ id: nanoid(8), name: n }));
+  const members = [
+    {
+      id: creatorId,
+      name: creatorName,
+      avatarUrl: cleanText(creator?.avatarUrl),
+    },
+  ];
 
   const { data, error } = await supabase.rpc('create_trip', {
     p_id: nanoid(12),
@@ -62,6 +61,29 @@ export async function getTrip(tripId) {
 
   throwIfError(error, 'Could not load trip.');
   return data ?? null;
+}
+
+/**
+ * Auto-joins the currently signed-in Google user into a trip room.
+ * Deduplicated by auth.uid() on the backend.
+ * @param {string} tripId
+ * @param {{ name: string, avatarUrl?: string }} profile
+ * @returns {Promise<object>} updated trip
+ */
+export async function joinTrip(tripId, { name, avatarUrl = '' } = {}) {
+  const cleanId = cleanText(tripId);
+  if (!cleanId) {
+    throw new Error('Trip ID is required.');
+  }
+
+  const { data, error } = await supabase.rpc('join_trip', {
+    p_trip_id: cleanId,
+    p_name: cleanText(name) || 'Member',
+    p_avatar_url: cleanText(avatarUrl),
+  });
+
+  throwIfError(error, 'Could not join trip.');
+  return data;
 }
 
 /**
@@ -96,6 +118,7 @@ export async function addExpense(tripId, { title, amountPaise, paidBy, participa
   throwIfError(error, 'Could not add expense.');
   return data;
 }
+
 /**
  * Updates an existing expense row in a trip (bill creator or room creator only).
  * @param {string} tripId
@@ -129,7 +152,6 @@ export async function updateExpense(tripId, expenseId, { title, amountPaise, pai
   throwIfError(error, 'Could not update expense.');
   return data;
 }
-
 
 /**
  * Deletes an expense row from a trip by expense ID.

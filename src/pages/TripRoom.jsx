@@ -16,7 +16,7 @@ import {
   ArrowRight,
   LogIn,
 } from 'lucide-react';
-import { getTrip, addExpense, updateExpense, deleteExpense } from '../utils/storage.js';
+import { getTrip, joinTrip, addExpense, updateExpense, deleteExpense } from '../utils/storage.js';
 import { formatPaise } from '../utils/format.js';
 import { downloadTripSummaryPdf } from '../utils/exportPdf.js';
 import AddExpenseForm from '../components/AddExpenseForm.jsx';
@@ -59,13 +59,26 @@ export default function TripRoom({ user, onSignIn }) {
     setActionError('');
     try {
       const data = await getTrip(tripId);
-      setTrip(data);
+      if (data && user && !data.members.some((m) => m.id === user.id)) {
+        const displayName =
+          user.user_metadata?.full_name ||
+          user.user_metadata?.name ||
+          user.email?.split('@')[0] ||
+          'Member';
+        const joined = await joinTrip(data.id, {
+          name: displayName,
+          avatarUrl: user.user_metadata?.avatar_url || '',
+        });
+        setTrip(joined);
+      } else {
+        setTrip(data);
+      }
     } catch {
       setLoadError("Couldn't load, try again.");
     } finally {
       setLoading(false);
     }
-  }, [tripId]);
+  }, [tripId, user]);
 
   useEffect(() => {
     fetchTrip();
@@ -250,55 +263,6 @@ export default function TripRoom({ user, onSignIn }) {
     );
   }
 
-  // Name-match access gate: only the room creator or a member whose Google name matches can enter
-  const googleName = (
-    user?.user_metadata?.full_name ||
-    user?.user_metadata?.name ||
-    ''
-  ).trim();
-  const isCreator = Boolean(user && trip.createdBy && user.id === trip.createdBy);
-  const nameMatchesMember = trip.members.some(
-    (m) => m.name.trim().toLowerCase() === googleName.toLowerCase()
-  );
-
-  if (trip.createdBy && !isCreator && !nameMatchesMember) {
-    return (
-      <main
-        style={{
-          maxWidth: '480px',
-          margin: '4rem auto',
-          padding: '2rem 1.5rem',
-          textAlign: 'center',
-          display: 'grid',
-          gap: '0.85rem',
-          justifyItems: 'center',
-          borderRadius: '16px',
-          border: '1px solid var(--border)',
-          background: '#ffffff',
-        }}
-      >
-        <Lock size={28} color="var(--danger)" />
-        <h2 style={{ margin: 0 }}>Access Restricted</h2>
-        <p style={{ margin: 0, color: 'var(--muted)', fontSize: '0.9rem', lineHeight: 1.5 }}>
-          You are signed in as <strong>{googleName || user?.email}</strong>, which isn&apos;t listed
-          in <strong>{trip.name}</strong>. Ask the room creator to add your exact Google name.
-        </p>
-        <Link
-          to="/"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.35rem',
-            fontWeight: 600,
-          }}
-        >
-          <ArrowLeft size={15} />
-          Back to Home
-        </Link>
-      </main>
-    );
-  }
-
   const memberById = Object.fromEntries(trip.members.map((m) => [m.id, m.name]));
   const totalSpendPaise = trip.expenses.reduce((sum, e) => sum + e.amountPaise, 0);
   const perPersonPaise =
@@ -336,7 +300,7 @@ export default function TripRoom({ user, onSignIn }) {
           <div>
             <h1 style={{ margin: 0, fontSize: 'clamp(1.6rem, 4vw, 2rem)' }}>{trip.name}</h1>
             <p style={{ margin: '0.2rem 0 0', color: 'var(--muted)', fontSize: '0.92rem' }}>
-              {trip.members.length} members · Total:{' '}
+              {trip.members.length} {trip.members.length === 1 ? 'member' : 'members'} · Total:{' '}
               <strong style={{ color: 'var(--text)' }}>
                 {formatPaise(totalSpendPaise, trip.currency)}
               </strong>
@@ -520,7 +484,7 @@ export default function TripRoom({ user, onSignIn }) {
         <div style={{ display: 'grid', gap: '1.25rem' }}>
           {user ? (
             <AddExpenseForm
-              key={trip.id}
+              key={`${trip.id}-${trip.members.length}`}
               members={trip.members}
               onAdd={handleAddExpense}
             />

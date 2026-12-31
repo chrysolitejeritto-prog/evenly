@@ -1,14 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowRight,
-  Plus,
   QrCode,
   ShieldCheck,
   Share2,
   Users,
-  X,
   GitCompareArrows,
   Clock,
 } from 'lucide-react';
@@ -17,91 +15,12 @@ import { createTrip } from '../utils/storage.js';
 const SPRING = { type: 'spring', stiffness: 380, damping: 28 };
 const EASE = [0.22, 1, 0.36, 1];
 
-const AVATAR_TONES = [
-  { bg: '#e6f4f1', fg: '#0f766e', border: '#b8e2d9' },
-  { bg: '#eef2ff', fg: '#4338ca', border: '#c7d2fe' },
-  { bg: '#fff4ed', fg: '#c2410c', border: '#fed7aa' },
-  { bg: '#fdf2f8', fg: '#be185d', border: '#fbcfe8' },
-  { bg: '#f0fdf4', fg: '#15803d', border: '#bbf7d0' },
-  { bg: '#f5f3ff', fg: '#6d28d9', border: '#ddd6fe' },
-];
-
-function getInitials(name) {
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() || '')
-    .join('');
-}
-
-function getTone(name) {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  return AVATAR_TONES[Math.abs(hash) % AVATAR_TONES.length];
-}
-
-export default function Home() {
+export default function Home({ user }) {
   const navigate = useNavigate();
 
-  // Form state
   const [tripName, setTripName] = useState('');
-  const [friendDraft, setFriendDraft] = useState('');
-  const [members, setMembers] = useState([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-
-  // Parse comma-separated input seamlessly when adding
-  function addFriendsFromText(raw) {
-    const parts = raw
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (!parts.length) return;
-
-    setMembers((prev) => {
-      const existing = new Set(prev.map((m) => m.toLowerCase()));
-      const next = [...prev];
-      for (const p of parts) {
-        if (!existing.has(p.toLowerCase())) {
-          next.push(p);
-          existing.add(p.toLowerCase());
-        }
-      }
-      return next;
-    });
-    setFriendDraft('');
-    setError('');
-  }
-
-  function handleDraftKeyDown(e) {
-    if (e.key === 'Enter' || e.key === ',') {
-      e.preventDefault();
-      addFriendsFromText(friendDraft);
-    } else if (e.key === 'Backspace' && !friendDraft && members.length > 0) {
-      setMembers((prev) => prev.slice(0, -1));
-    }
-  }
-
-  function removeMember(target) {
-    setMembers((prev) => prev.filter((m) => m !== target));
-  }
-
-  const finalMemberList = useMemo(() => {
-    const draftParts = friendDraft
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const merged = [...members];
-    const seen = new Set(merged.map((m) => m.toLowerCase()));
-    for (const p of draftParts) {
-      if (!seen.has(p.toLowerCase())) {
-        merged.push(p);
-        seen.add(p.toLowerCase());
-      }
-    }
-    return merged;
-  }, [members, friendDraft]);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -112,14 +31,23 @@ export default function Home() {
       setError('Give your trip or group a name to get started.');
       return;
     }
-    if (finalMemberList.length < 2) {
-      setError('Add at least 2 friends so we can split expenses.');
-      return;
-    }
+
+    const creatorName =
+      user?.user_metadata?.full_name ||
+      user?.user_metadata?.name ||
+      user?.email?.split('@')[0] ||
+      'Creator';
 
     setSubmitting(true);
     try {
-      const trip = await createTrip({ name: cleanName, memberNames: finalMemberList });
+      const trip = await createTrip({
+        name: cleanName,
+        creator: {
+          id: user?.id,
+          name: creatorName,
+          avatarUrl: user?.user_metadata?.avatar_url || '',
+        },
+      });
       navigate(`/t/${trip.id}`);
     } catch (err) {
       setError(err.message || 'Could not create trip. Please try again.');
@@ -189,7 +117,7 @@ export default function Home() {
 
             <p style={styles.heroSubtitle}>
               Stop chasing screenshots and calculating who owes whom in spreadsheets.
-              Log every bill in one shared link and pay exact balances via UPI in seconds.
+              Create a room, share the link, and pay exact balances via UPI in seconds.
             </p>
 
             {/* Clean Trust Row */}
@@ -199,8 +127,8 @@ export default function Home() {
                   <ShieldCheck size={15} color="#0f766e" />
                 </div>
                 <div>
-                  <div style={styles.trustLabel}>Google verified</div>
-                  <div style={styles.trustSub}>Only invited members enter</div>
+                  <div style={styles.trustLabel}>Auto-join via link</div>
+                  <div style={styles.trustSub}>Verified with Google</div>
                 </div>
               </div>
               <div style={styles.trustItem}>
@@ -224,7 +152,7 @@ export default function Home() {
             </div>
           </motion.div>
 
-          {/* Right Column: Elevated Create Trip Card */}
+          {/* Right Column: Streamlined Create Trip Card */}
           <motion.div
             id="create-card"
             initial={{ opacity: 0, y: 24, scale: 0.98 }}
@@ -236,10 +164,10 @@ export default function Home() {
               <div style={styles.cardHeader}>
                 <div>
                   <h2 style={styles.cardTitle}>Create a trip room</h2>
-                  <p style={styles.cardSub}>Get a private shareable link in 5 seconds.</p>
+                  <p style={styles.cardSub}>Friends join automatically when they open your link.</p>
                 </div>
                 <span style={styles.stepPill}>
-                  <Clock size={12} /> 5s
+                  <Clock size={12} /> 2s
                 </span>
               </div>
 
@@ -260,103 +188,6 @@ export default function Home() {
                   style={styles.input}
                   autoComplete="off"
                 />
-              </div>
-
-              {/* Friends Token Input */}
-              <div style={styles.fieldGroup}>
-                <div style={styles.labelRow}>
-                  <label htmlFor="friend-input" style={styles.label}>
-                    <Users size={14} color="#0f766e" />
-                    Participants
-                  </label>
-                  <span style={styles.counterBadge}>
-                    {finalMemberList.length} {finalMemberList.length === 1 ? 'person' : 'people'}
-                  </span>
-                </div>
-
-                <div style={styles.tokenRow}>
-                  <input
-                    id="friend-input"
-                    type="text"
-                    placeholder="Enter exact Google name & press Enter"
-                    value={friendDraft}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val.includes(',')) {
-                        addFriendsFromText(val);
-                      } else {
-                        setFriendDraft(val);
-                      }
-                      if (error) setError('');
-                    }}
-                    onKeyDown={handleDraftKeyDown}
-                    style={{ ...styles.input, flex: 1 }}
-                    autoComplete="off"
-                  />
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.92 }}
-                    onClick={() => addFriendsFromText(friendDraft)}
-                    disabled={!friendDraft.trim()}
-                    aria-label="Add friend"
-                    style={{
-                      ...styles.addBtn,
-                      opacity: friendDraft.trim() ? 1 : 0.45,
-                    }}
-                  >
-                    <Plus size={18} />
-                  </motion.button>
-                </div>
-
-                {/* Live Animated Avatar Chips */}
-                <div style={styles.chipArea}>
-                  <AnimatePresence mode="popLayout">
-                    {members.map((m) => {
-                      const tone = getTone(m);
-                      return (
-                        <motion.span
-                          key={m}
-                          layout
-                          initial={{ opacity: 0, scale: 0.78, y: 6 }}
-                          animate={{ opacity: 1, scale: 1, y: 0 }}
-                          exit={{ opacity: 0, scale: 0.75 }}
-                          transition={SPRING}
-                          style={{
-                            ...styles.memberChip,
-                            background: tone.bg,
-                            color: tone.fg,
-                            borderColor: tone.border,
-                          }}
-                        >
-                          <span
-                            style={{
-                              ...styles.avatarDot,
-                              background: tone.fg,
-                              color: '#fff',
-                            }}
-                          >
-                            {getInitials(m)}
-                          </span>
-                          <span>{m}</span>
-                          <button
-                            type="button"
-                            onClick={() => removeMember(m)}
-                            aria-label={`Remove ${m}`}
-                            style={{ ...styles.chipRemove, color: tone.fg }}
-                          >
-                            <X size={12} />
-                          </button>
-                        </motion.span>
-                      );
-                    })}
-                  </AnimatePresence>
-
-                  {members.length === 0 && (
-                    <span style={styles.emptyHint}>
-                      Added friends will appear here as live badges.
-                    </span>
-                  )}
-                </div>
               </div>
 
               <AnimatePresence>
@@ -401,14 +232,14 @@ export default function Home() {
             {
               step: '01',
               icon: Users,
-              title: 'Spin up a room',
-              desc: "Add your trip name and friends' exact Google names so only they can join.",
+              title: 'Create in 2 seconds',
+              desc: 'Just name your trip or group. You are added automatically with your Google account.',
             },
             {
               step: '02',
               icon: Share2,
               title: 'Share one link',
-              desc: 'Drop the room URL on WhatsApp so everyone logs their own bills in real time.',
+              desc: 'Drop the room URL on WhatsApp—anyone who opens it signs in and joins automatically.',
             },
             {
               step: '03',
@@ -657,11 +488,6 @@ const styles = {
     display: 'grid',
     gap: '0.45rem',
   },
-  labelRow: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
   label: {
     display: 'inline-flex',
     alignItems: 'center',
@@ -669,12 +495,6 @@ const styles = {
     fontSize: '0.85rem',
     fontWeight: 700,
     color: '#292524',
-  },
-  counterBadge: {
-    fontSize: '0.74rem',
-    fontWeight: 600,
-    color: '#78716c',
-    fontVariantNumeric: 'tabular-nums',
   },
   input: {
     width: '100%',
@@ -685,64 +505,6 @@ const styles = {
     fontSize: '0.93rem',
     color: '#1a1918',
     outline: 'none',
-  },
-  tokenRow: {
-    display: 'flex',
-    gap: '0.5rem',
-    alignItems: 'center',
-  },
-  addBtn: {
-    width: '44px',
-    height: '44px',
-    padding: 0,
-    display: 'grid',
-    placeItems: 'center',
-    borderRadius: '12px',
-    background: '#1a1918',
-    color: '#ffffff',
-    border: 'none',
-    flexShrink: 0,
-  },
-  chipArea: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: '0.45rem',
-    minHeight: '34px',
-    alignItems: 'center',
-    paddingTop: '0.2rem',
-  },
-  memberChip: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: '0.4rem',
-    padding: '0.25rem 0.55rem 0.25rem 0.28rem',
-    borderRadius: '999px',
-    border: '1px solid',
-    fontSize: '0.8rem',
-    fontWeight: 600,
-  },
-  avatarDot: {
-    width: '20px',
-    height: '20px',
-    borderRadius: '50%',
-    display: 'grid',
-    placeItems: 'center',
-    fontSize: '0.62rem',
-    fontWeight: 800,
-  },
-  chipRemove: {
-    background: 'transparent',
-    border: 'none',
-    boxShadow: 'none',
-    padding: '2px',
-    display: 'grid',
-    placeItems: 'center',
-    cursor: 'pointer',
-    opacity: 0.75,
-  },
-  emptyHint: {
-    fontSize: '0.78rem',
-    color: '#a8a29e',
   },
   errorBox: {
     padding: '0.65rem 0.85rem',
