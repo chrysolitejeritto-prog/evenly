@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowLeft,
@@ -25,6 +25,7 @@ import {
   deleteExpense,
   setMemberReady,
   lockTrip,
+  deleteTrip,
 } from '../utils/storage.js';
 import { formatPaise } from '../utils/format.js';
 import { downloadTripSummaryPdf } from '../utils/exportPdf.js';
@@ -40,6 +41,7 @@ function capFirst(str = '') {
 
 export default function TripRoom({ user, onSignIn }) {
   const { tripId } = useParams();
+  const navigate = useNavigate();
   const [trip, setTrip] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -53,6 +55,10 @@ export default function TripRoom({ user, onSignIn }) {
   const [confirmLock, setConfirmLock] = useState(false);
   const [readyIds, setReadyIds] = useState(() => new Set());
   const [pdfNotice, setPdfNotice] = useState('');
+
+  // Delete room state (Host only)
+  const [confirmDeleteTrip, setConfirmDeleteTrip] = useState(false);
+  const [deletingTrip, setDeletingTrip] = useState(false);
 
   // Inline edit state
   const [editingId, setEditingId] = useState(null);
@@ -249,6 +255,20 @@ export default function TripRoom({ user, onSignIn }) {
     }
   }
 
+  async function handleDeleteTrip() {
+    if (!isHost || !trip) return;
+    setActionError('');
+    setDeletingTrip(true);
+    try {
+      await deleteTrip(trip.id);
+      navigate('/');
+    } catch (err) {
+      setActionError(err.message || 'Could not delete room.');
+      setDeletingTrip(false);
+      setConfirmDeleteTrip(false);
+    }
+  }
+
   function handleDownloadPdfAgain() {
     setActionError('');
     try {
@@ -368,23 +388,67 @@ export default function TripRoom({ user, onSignIn }) {
             </p>
           </div>
 
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.95 }}
-            transition={SPRING}
-            onClick={handleCopyLink}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.4rem',
-              fontSize: '0.84rem',
-              fontWeight: 600,
-              color: copiedLink ? 'var(--accent)' : 'var(--text)',
-            }}
-          >
-            {copiedLink ? <Check size={15} /> : <Copy size={15} />}
-            {copiedLink ? 'Link Copied!' : 'Share Link'}
-          </motion.button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.95 }}
+              transition={SPRING}
+              onClick={handleCopyLink}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                fontSize: '0.84rem',
+                fontWeight: 600,
+                color: copiedLink ? 'var(--accent)' : 'var(--text)',
+              }}
+            >
+              {copiedLink ? <Check size={15} /> : <Copy size={15} />}
+              {copiedLink ? 'Link Copied!' : 'Share Link'}
+            </motion.button>
+
+            {isHost &&
+              (confirmDeleteTrip ? (
+                <button
+                  type="button"
+                  disabled={deletingTrip}
+                  onClick={handleDeleteTrip}
+                  onBlur={() => setConfirmDeleteTrip(false)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    fontSize: '0.82rem',
+                    fontWeight: 700,
+                    padding: '0.45rem 0.8rem',
+                    background: 'var(--danger)',
+                    color: '#fff',
+                    border: 'none',
+                    borderRadius: '10px',
+                  }}
+                >
+                  <Trash2 size={14} />
+                  {deletingTrip ? 'Deleting...' : 'Confirm Delete?'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteTrip(true)}
+                  title="Delete room (Host only)"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    fontSize: '0.84rem',
+                    fontWeight: 600,
+                    color: 'var(--danger)',
+                  }}
+                >
+                  <Trash2 size={15} />
+                  Delete
+                </button>
+              ))}
+          </div>
         </div>
       </header>
 

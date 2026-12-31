@@ -339,3 +339,18 @@ export async function lockTrip(tripId) {
   throwIfError(error, 'Could not lock trip.');
   return data;
 }
+
+/**
+ * Permanently deletes a trip room (Host only) and all its expenses/settlements.
+ * Global user UPI IDs in profiles remain untouched.
+ * @param {string} tripId
+ * @returns {Promise<boolean>}
+ */
+export async function deleteTrip(tripId) {
+  const { data, error } = await supabase.rpc('delete_trip', {
+    p_trip_id: cleanText(tripId),
+  });
+
+  throwIfError(error, 'Could not delete trip.');
+  return Boolean(data);
+}
