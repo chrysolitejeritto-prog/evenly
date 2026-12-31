@@ -257,7 +257,36 @@ export async function claimMember(tripId, memberId) {
 }
 
 /**
- * Saves or updates a member's UPI ID for this trip so payers never have to re-type it.
+ * Gets the signed-in user's permanent UPI ID (shared across all rooms).
+ * @returns {Promise<string>}
+ */
+export async function getMyUpi() {
+  const { data, error } = await supabase.rpc('get_my_upi');
+  throwIfError(error, 'Could not load your saved UPI ID.');
+  return cleanText(data);
+}
+
+/**
+ * Saves or updates the signed-in user's permanent UPI ID globally (applies to every room).
+ * @param {string} upiId
+ * @returns {Promise<string>} saved UPI ID
+ */
+export async function saveMyUpi(upiId) {
+  const cleanUpi = cleanText(upiId);
+  if (!cleanUpi.includes('@') || cleanUpi.length < 5) {
+    throw new Error('Enter a valid UPI ID (must include @).');
+  }
+
+  const { data, error } = await supabase.rpc('save_my_upi', {
+    p_upi_id: cleanUpi,
+  });
+
+  throwIfError(error, 'Could not save UPI ID.');
+  return cleanText(data) || cleanUpi;
+}
+
+/**
+ * Saves or updates a member's UPI ID for this trip (legacy per-trip helper).
  * @param {string} tripId
  * @param {string} memberId
  * @param {string} upiId
@@ -294,7 +323,7 @@ export async function setMemberReady(tripId, memberId, isReady) {
   });
 
   throwIfError(error, 'Could not update confirmation status.');
-    return data;
+  return data;
 }
 
 /**
@@ -310,4 +339,3 @@ export async function lockTrip(tripId) {
   throwIfError(error, 'Could not lock trip.');
   return data;
 }
-

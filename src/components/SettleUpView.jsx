@@ -27,7 +27,8 @@ import {
   deleteSettlement,
   getMemberLinks,
   claimMember,
-  updateMemberUpi,
+  getMyUpi,
+  saveMyUpi,
 } from '../utils/storage.js';
 
 function buildUpiUrl({ upiId, payeeName, amountPaise, note }) {
@@ -53,7 +54,8 @@ export default function SettleUpView({ trip, user, onSignIn }) {
   const [utrInput, setUtrInput] = useState('');
   const [copiedSummary, setCopiedSummary] = useState(false);
 
-  // Own UPI ID editor
+  // Own global permanent UPI ID
+  const [globalMyUpi, setGlobalMyUpi] = useState('');
   const [myUpiInput, setMyUpiInput] = useState('');
   const [editingMyUpi, setEditingMyUpi] = useState(false);
   const [savingMyUpi, setSavingMyUpi] = useState(false);
@@ -66,6 +68,17 @@ export default function SettleUpView({ trip, user, onSignIn }) {
   const [claimingId, setClaimingId] = useState(null);
   const [busyKey, setBusyKey] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
+
+  // Load user's permanent UPI ID across all rooms
+  useEffect(() => {
+    if (!user) {
+      setGlobalMyUpi('');
+      return;
+    }
+    getMyUpi()
+      .then((id) => setGlobalMyUpi(id || ''))
+      .catch(() => {});
+  }, [user]);
 
   // Keep saved UPI map in sync whenever trip refreshes
   useEffect(() => {
@@ -102,7 +115,7 @@ export default function SettleUpView({ trip, user, onSignIn }) {
     return match ? match[0] : '';
   }, [memberLinks, user]);
 
-  const mySavedUpi = activeMemberId ? (upiByMember[activeMemberId] ?? '') : '';
+  const mySavedUpi = globalMyUpi || (activeMemberId ? (upiByMember[activeMemberId] ?? '') : '');
 
   const memberById = useMemo(
     () => Object.fromEntries(trip.members.map((m) => [m.id, m.name])),
@@ -144,14 +157,11 @@ export default function SettleUpView({ trip, user, onSignIn }) {
     setErrorMsg('');
     setSavingMyUpi(true);
     try {
-      const updatedMap = await updateMemberUpi(trip.id, activeMemberId, myUpiInput);
-      if (updatedMap && typeof updatedMap === 'object') {
-        setUpiByMember((prev) => ({ ...prev, ...updatedMap }));
-      } else {
-        setUpiByMember((prev) => ({ ...prev, [activeMemberId]: myUpiInput.trim() }));
-      }
+      const saved = await saveMyUpi(myUpiInput);
+      setGlobalMyUpi(saved);
+      setUpiByMember((prev) => ({ ...prev, [activeMemberId]: saved }));
       setEditingMyUpi(false);
-      setUpiNotice('UPI ID saved! Payers will now see it prefilled.');
+      setUpiNotice('UPI ID saved permanently for all rooms!');
       setTimeout(() => setUpiNotice(''), 3000);
     } catch (err) {
       setErrorMsg(err.message || 'Could not save UPI ID.');
@@ -380,7 +390,7 @@ export default function SettleUpView({ trip, user, onSignIn }) {
             </span>
           </div>
 
-          {/* One-Time Saved UPI ID Card */}
+          {/* Permanent Global UPI ID Card */}
           {trip.currency === 'INR' && (
             <div
               style={{
@@ -398,7 +408,9 @@ export default function SettleUpView({ trip, user, onSignIn }) {
                   style={{ display: 'grid', gap: '0.5rem' }}
                 >
                   <label style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text)' }}>
-                    {mySavedUpi ? 'Update your UPI ID' : 'Save your UPI ID once (for receiving payments)'}
+                    {mySavedUpi
+                      ? 'Update your permanent UPI ID (updates across all rooms)'
+                      : 'Save your permanent UPI ID once (used across all rooms)'}
                   </label>
                   <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                     <input
