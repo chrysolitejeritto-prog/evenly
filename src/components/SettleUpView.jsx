@@ -31,19 +31,12 @@ import {
   saveMyUpi,
 } from '../utils/storage.js';
 
-function buildUpiUrl({ upiId, payeeName, amountPaise, note }) {
+function buildUpiUrl({ upiId, amountPaise }) {
   const pa = encodeURIComponent((upiId || '').trim());
-  const cleanName = (payeeName || 'Friend').replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
-  const pn = encodeURIComponent(cleanName || 'Friend');
-  const am = (amountPaise / 100).toFixed(2); // always 2 decimals, e.g. "2.50"
-  const cleanNote = (note || 'Evenly settlement')
-    .replace(/[^a-zA-Z0-9 ]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const tn = encodeURIComponent(cleanNote || 'Evenly settlement');
-
-  return `upi://pay?pa=${pa}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
+  const am = (amountPaise / 100).toFixed(2);
+  return `upi://pay?pa=${pa}&am=${am}&cu=INR`;
 }
+
 
 function getTransferKey(t) {
   return `${t.from}__${t.to}__${t.amountPaise}`;
