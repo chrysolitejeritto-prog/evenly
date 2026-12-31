@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, Link } from 'react-router-dom';
 import { LogOut, ShieldCheck } from 'lucide-react';
 import { supabase } from './utils/supabaseClient.js';
 import Home from './pages/Home.jsx';
 import TripRoom from './pages/TripRoom.jsx';
+import Profile from './pages/Profile.jsx';
 
 function GoogleLogo({ size = 18 }) {
   return (
@@ -225,23 +226,39 @@ export default function App() {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
-          {avatarUrl && (
-            <img
-              src={avatarUrl}
-              alt={displayName}
-              referrerPolicy="no-referrer"
-              style={{
-                width: '28px',
-                height: '28px',
-                borderRadius: '999px',
-                objectFit: 'cover',
-                border: '1px solid var(--border)',
-              }}
-            />
-          )}
-          <span style={{ fontSize: '0.84rem', fontWeight: 600 }}>
-            {displayName}
-          </span>
+          <Link
+            to="/profile"
+            title="Open profile & UPI settings"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              padding: '0.22rem 0.6rem 0.22rem 0.25rem',
+              borderRadius: '999px',
+              textDecoration: 'none',
+              color: 'inherit',
+              border: '1px solid rgba(26, 25, 24, 0.1)',
+              background: '#ffffff',
+            }}
+          >
+            {avatarUrl && (
+              <img
+                src={avatarUrl}
+                alt={displayName}
+                referrerPolicy="no-referrer"
+                style={{
+                  width: '24px',
+                  height: '24px',
+                  borderRadius: '999px',
+                  objectFit: 'cover',
+                }}
+              />
+            )}
+            <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
+              {displayName}
+            </span>
+          </Link>
+
           <button
             type="button"
             onClick={handleSignOut}
@@ -268,6 +285,10 @@ export default function App() {
         <Route
           path="/t/:tripId"
           element={<TripRoom user={user} authLoading={authLoading} onSignIn={handleSignIn} />}
+        />
+        <Route
+          path="/profile"
+          element={<Profile user={user} onSignOut={handleSignOut} />}
         />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
