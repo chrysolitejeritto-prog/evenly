@@ -5,6 +5,7 @@ import { supabase } from './utils/supabaseClient.js';
 import Home from './pages/Home.jsx';
 import TripRoom from './pages/TripRoom.jsx';
 import Profile from './pages/Profile.jsx';
+import MobileNav from './components/MobileNav.jsx';
 
 function GoogleLogo({ size = 18 }) {
   return (
@@ -215,6 +216,7 @@ export default function App() {
   return (
     <>
       <header
+        className="desktop-top-header"
         style={{
           maxWidth: '820px',
           margin: '0 auto',
@@ -292,6 +294,8 @@ export default function App() {
         />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+
+      <MobileNav />
     </>
   );
 }
