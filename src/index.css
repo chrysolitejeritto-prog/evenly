@@ -427,3 +427,46 @@ textarea {
     padding: 0;
   }
 }
+
+/* ===== Home.jsx Mobile-First Layout ===== */
+.home-hero-pitch {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.home-desktop-nav-links {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+@media (max-width: 768px) {
+  /* Hide marketing pitch, 3-step bento grid, footer, and desktop nav links on mobile */
+  .home-hero-pitch,
+  .home-steps-section,
+  .home-footer,
+  .home-desktop-nav-links {
+    display: none !important;
+  }
+
+  /* Bring Your Trips ABOVE Create Trip on mobile */
+  .home-content-stack {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .home-history-section {
+    order: 1;
+    padding: 1rem 1rem 0.5rem !important;
+  }
+
+  .home-hero-section {
+    order: 2;
+    padding: 0.75rem 1rem 1.5rem !important;
+  }
+
+  .home-nav-inner {
+    padding: 0.75rem 1rem !important;
+  }
+}
